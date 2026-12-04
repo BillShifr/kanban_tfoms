@@ -13,7 +13,7 @@ export function defaultNotificationPreferences(): NotificationPreferences {
   return {
     'board.member_added': 'in-app',
     'comment.mentioned': 'in-app',
-    'card.moved': 'in-app',
+    'card.bulk_moved': 'in-app',
   };
 }
 

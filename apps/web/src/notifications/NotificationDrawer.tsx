@@ -14,6 +14,7 @@ export function NotificationDrawer({
   onMarkAllRead,
   unreadCount,
   loading,
+  error,
   now,
   onOpen,
   onMarkRead,
@@ -26,6 +27,7 @@ export function NotificationDrawer({
   onMarkAllRead: () => void;
   unreadCount: number;
   loading: boolean;
+  error: boolean;
   now: Date;
   onOpen: (url: string) => void;
   onMarkRead: (ids: string[]) => void;
@@ -95,6 +97,10 @@ export function NotificationDrawer({
       {loading ? (
         <Text c="dimmed" size="sm">
           Загрузка…
+        </Text>
+      ) : error ? (
+        <Text c="red" role="alert">
+          Не удалось загрузить уведомления
         </Text>
       ) : visible.length === 0 ? (
         <div

@@ -1,49 +1,62 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
-import {
-  ensureLiveDelivery,
-  readNotificationFeed,
-  setNotificationWorkspaceTarget,
-} from './feed';
-import type { NotificationWorkspaceTarget } from './types';
+import type { Notification } from './types';
 
-/**
- * There is no notifications API or websocket in this app. The hook polls a
- * fixture store through the same react-query key a server feed would use.
- * The server feed is not part of this change.
- */
 export const notificationKeys = {
   all: ['notifications'] as const,
 };
 
-export async function fetchNotifications() {
-  return readNotificationFeed();
+async function notificationRequest<T>(path: string, init: RequestInit = {}) {
+  const hasBody = init.body !== undefined;
+  const response = await fetch('/api' + path, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      ...(hasBody ? { 'content-type': 'application/json' } : {}),
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!response.ok) throw new Error('Не удалось обновить уведомления');
+  const body = await response.text();
+  if (!body) return undefined as T;
+  return JSON.parse(body) as T;
 }
 
-export function useNotifications(
-  workspace: NotificationWorkspaceTarget | null,
-) {
-  const queryClient = useQueryClient();
-  setNotificationWorkspaceTarget(workspace);
-  useEffect(() => {
-    if (!workspace?.boardId) return;
-    void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
-  }, [
-    workspace?.boardId,
-    workspace?.boardName,
-    workspace?.cardId,
-    workspace?.cardTitle,
-    queryClient,
-  ]);
-  useEffect(() => {
-    if (!workspace?.boardId) return;
-    ensureLiveDelivery(() => {
-      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
-    });
-  }, [workspace?.boardId, queryClient]);
+export function useNotifications() {
   return useQuery({
     queryKey: notificationKeys.all,
-    queryFn: fetchNotifications,
-    refetchInterval: 15_000,
+    queryFn: async () => {
+      const body = await notificationRequest<{ notifications: Notification[] }>(
+        '/notifications',
+      );
+      return body.notifications;
+    },
+    refetchInterval: 5_000,
   });
+}
+
+export function useNotificationRead() {
+  const queryClient = useQueryClient();
+  const apply = (ids: ReadonlySet<string> | 'all') => {
+    queryClient.setQueryData<Notification[]>(notificationKeys.all, (current) =>
+      (current ?? []).map((item) =>
+        ids === 'all' || ids.has(item.id) ? { ...item, isRead: true } : item,
+      ),
+    );
+  };
+  return {
+    markRead: async (ids: string[]) => {
+      apply(new Set(ids));
+      await Promise.all(
+        ids.map((id) =>
+          notificationRequest(`/notifications/${id}/read`, { method: 'POST' }),
+        ),
+      );
+      await queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+    markAllRead: async () => {
+      apply('all');
+      await notificationRequest('/notifications/read-all', { method: 'POST' });
+      await queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  };
 }

@@ -2621,6 +2621,31 @@ function KanbanColumn({
                 >
                   Переименовать
                 </Menu.Item>
+                {data.columns
+                  .filter((target) => target.id !== column.id)
+                  .map((target) => (
+                    <Menu.Item
+                      key={target.id}
+                      disabled={!hasActiveTasks || busy}
+                      onClick={() => {
+                        const taskIds = column.tasks
+                          .filter((task) => !task.archivedAt)
+                          .map((task) => task.id);
+                        if (!taskIds.length) return;
+                        void run(() =>
+                          api(`/boards/${boardId}/tasks/bulk-move`, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              columnId: target.id,
+                              taskIds,
+                            }),
+                          }),
+                        );
+                      }}
+                    >
+                      Переместить все в «{target.name}»
+                    </Menu.Item>
+                  ))}
                 <Menu.Item
                   color="red"
                   leftSection={<Archive size={15} />}
@@ -3002,6 +3027,7 @@ function TaskComments({
   taskId,
   archived,
   focusCommentId,
+  members,
   onDraftChange,
   onBusyChange,
 }: {
@@ -3009,6 +3035,7 @@ function TaskComments({
   taskId: string;
   archived: boolean;
   focusCommentId?: string | null;
+  members: Person[];
   onDraftChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -3020,6 +3047,7 @@ function TaskComments({
       refetchInterval: 15000,
     }),
     [body, setBody] = useState(''),
+    [mention, setMention] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
@@ -3118,6 +3146,33 @@ function TaskComments({
             maxLength={4000}
             required
           />
+          {members.length > 0 && (
+            <Select
+              label="Упомянуть участника"
+              placeholder="Добавить в комментарий"
+              searchable
+              clearable
+              value={mention}
+              onChange={(value) => {
+                setMention(null);
+                if (!value) return;
+                const person = members.find((item) => item.id === value);
+                if (!person) return;
+                const token = `@[${personLabel(person)}](${person.id})`;
+                if (body.includes(`(${person.id})`)) return;
+                const next = body.trim()
+                  ? `${body.trimEnd()} ${token} `
+                  : `${token} `;
+                setBody(next);
+                onDraftChange(true);
+              }}
+              data={members.map((person) => ({
+                value: person.id,
+                label: personLabel(person),
+              }))}
+              comboboxProps={{ withinPortal: true }}
+            />
+          )}
           <Button type="submit" loading={busy} disabled={!body.trim()}>
             Отправить комментарий
           </Button>
@@ -3699,6 +3754,7 @@ function TaskModal({
               taskId={task.id}
               archived={Boolean(task.archivedAt)}
               focusCommentId={focusCommentId}
+              members={data.members ?? []}
               onDraftChange={setCommentDirty}
               onBusyChange={setCommentBusy}
             />
@@ -5653,17 +5709,6 @@ function Workspace({
       departmentDeleted={departmentDeleted}
     />
   );
-  const notificationTask = board.data?.columns
-    .flatMap((column) => column.tasks)
-    .find((task) => !task.archivedAt);
-  const notificationWorkspace = board.data
-    ? {
-        boardId: board.data.board.id,
-        boardName: board.data.board.name,
-        cardId: notificationTask?.id,
-        cardTitle: notificationTask?.title,
-      }
-    : null;
   const openNotification = (url: string) => {
     const action = parseNotificationAction(url);
     if (!action) return;
@@ -5707,10 +5752,7 @@ function Workspace({
           {user.email}
         </span>
         <div className="header-rewards-slot" ref={setRewardsHeader} />
-        <NotificationCenter
-          workspace={notificationWorkspace}
-          onNavigate={openNotification}
-        />
+        <NotificationCenter onNavigate={openNotification} />
         <UserMenu
           user={user}
           logout={logout}

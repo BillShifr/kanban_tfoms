@@ -1,39 +1,32 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NotificationBell } from './NotificationBell';
 import { NotificationDrawer } from './NotificationDrawer';
 import { ToastProvider, toastFromGroup, useToastPush } from './ToastProvider';
-import { notificationKeys, useNotifications } from './client';
-import {
-  acknowledgeAnnounced,
-  markNotificationsRead,
-  peekPendingAnnounceIds,
-} from './feed';
+import { useNotificationRead, useNotifications } from './client';
 import { groupNotifications, unreadGroupCount } from './group';
 import {
   selectInAppNotifications,
   useNotificationPreferences,
 } from './preferences';
-import type { NotificationTab, NotificationWorkspaceTarget } from './types';
+import type { NotificationTab } from './types';
 
 function NotificationInbox({
-  workspace,
   opened,
   onOpenedChange,
   onNavigate,
 }: {
-  workspace: NotificationWorkspaceTarget | null;
   opened: boolean;
   onOpenedChange: (opened: boolean) => void;
   onNavigate: (url: string) => void;
 }) {
-  const queryClient = useQueryClient();
   const pushToast = useToastPush();
   const { preferences } = useNotificationPreferences();
-  const notifications = useNotifications(workspace);
+  const notifications = useNotifications();
+  const { markRead, markAllRead } = useNotificationRead();
   const [tab, setTab] = useState<NotificationTab>('all');
   const [now, setNow] = useState(() => new Date());
   const [pulsing, setPulsing] = useState(false);
+  const seen = useRef<Set<string> | null>(null);
   const items = notifications.data ?? [];
   const groups = groupNotifications(
     selectInAppNotifications(items, preferences),
@@ -47,13 +40,15 @@ function NotificationInbox({
 
   useEffect(() => {
     if (!notifications.data) return;
-    const pending = peekPendingAnnounceIds();
-    const ready = pending.filter((id) =>
-      notifications.data.some((item) => item.id === id),
+    if (seen.current === null) {
+      seen.current = new Set(notifications.data.map((item) => item.id));
+      return;
+    }
+    const fresh = notifications.data.filter(
+      (item) => !seen.current?.has(item.id) && !item.isRead,
     );
-    if (!ready.length) return;
-    acknowledgeAnnounced(ready);
-    const fresh = notifications.data.filter((item) => ready.includes(item.id));
+    for (const item of notifications.data) seen.current.add(item.id);
+    if (!fresh.length) return;
     const arrived = groupNotifications(
       selectInAppNotifications(fresh, preferences),
     );
@@ -67,10 +62,6 @@ function NotificationInbox({
       window.clearTimeout(stop);
     };
   }, [notifications.data, preferences, pushToast]);
-
-  const sync = (next: ReturnType<typeof markNotificationsRead>) => {
-    queryClient.setQueryData(notificationKeys.all, next);
-  };
 
   return (
     <>
@@ -86,22 +77,21 @@ function NotificationInbox({
         groups={groups}
         tab={tab}
         onTabChange={setTab}
-        onMarkAllRead={() => sync(markNotificationsRead('all'))}
+        onMarkAllRead={() => void markAllRead()}
         unreadCount={unread}
         loading={notifications.isLoading && !notifications.data}
+        error={notifications.isError}
         now={now}
         onOpen={onNavigate}
-        onMarkRead={(ids) => sync(markNotificationsRead(new Set(ids)))}
+        onMarkRead={(ids) => void markRead(ids)}
       />
     </>
   );
 }
 
 export function NotificationCenter({
-  workspace,
   onNavigate,
 }: {
-  workspace: NotificationWorkspaceTarget | null;
   onNavigate: (url: string) => void;
 }) {
   const [opened, setOpened] = useState(false);
@@ -112,7 +102,6 @@ export function NotificationCenter({
   return (
     <ToastProvider onNavigate={navigate}>
       <NotificationInbox
-        workspace={workspace}
         opened={opened}
         onOpenedChange={setOpened}
         onNavigate={navigate}

@@ -56,6 +56,19 @@ import {
 import { assertBootstrapCredentials, loadRuntimeConfig } from './config.js';
 import { departmentInput, departmentWriteError } from './department-name.js';
 import { rewardsFor } from './rewards.js';
+import { bulkMoveTasks } from './notifications/move.js';
+import { mentionUserIds } from './notifications/mentions.js';
+import {
+  displayName,
+  planMemberAdded,
+  planMentions,
+} from './notifications/plan.js';
+import {
+  insertNotificationDrafts,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from './notifications/store.js';
 const runtime = loadRuntimeConfig();
 const cookieName = 'kanban_session',
   bodyLimit = 16 * 1024,
@@ -904,6 +917,31 @@ export async function buildApp() {
     reply.clearCookie(cookieName, { path: '/' });
     return reply.code(204).send();
   });
+  app.get('/notifications', async (r, reply) => {
+    const u = await user(r, reply);
+    if (!u) return;
+    return { notifications: await listNotifications(db, u.id) };
+  });
+  app.post('/notifications/read-all', async (r, reply) => {
+    const u = await user(r, reply);
+    if (!u) return;
+    return { updated: await markAllNotificationsRead(db, u.id) };
+  });
+  app.post('/notifications/:notificationId/read', async (r, reply) => {
+    const u = await user(r, reply),
+      notificationId = id(r, 'notificationId');
+    if (!u) return;
+    if (!notificationId.success)
+      return reply.code(404).send({ code: 'NOTIFICATION_NOT_FOUND' });
+    const notification = await markNotificationRead(
+      db,
+      u.id,
+      notificationId.data,
+    );
+    if (!notification)
+      return reply.code(404).send({ code: 'NOTIFICATION_NOT_FOUND' });
+    return { notification };
+  });
   app.get('/departments', async (r, reply) => {
     const u = await user(r, reply);
     if (!u) return;
@@ -1616,6 +1654,29 @@ export async function buildApp() {
       return reply.code(404).send({ code: result });
     return { task: result };
   });
+  app.post('/boards/:boardId/tasks/bulk-move', async (r, reply) => {
+    const u = await user(r, reply),
+      b = id(r, 'boardId'),
+      p = z
+        .object({
+          columnId: z.string().uuid(),
+          taskIds: z.array(z.string().uuid()).min(1).max(100),
+        })
+        .strict()
+        .safeParse(r.body);
+    if (!u) return;
+    if (!b.success || !(await boardOr404(b.data, u.id, reply))) return;
+    if (!p.success) return reply.code(400).send({ code: 'VALIDATION_ERROR' });
+    const result = await bulkMoveTasks({
+      actor: u,
+      boardId: b.data,
+      columnId: p.data.columnId,
+      taskIds: p.data.taskIds,
+    });
+    if (!result.ok)
+      return reply.code(result.status).send({ code: result.code });
+    return { moved: result.moved };
+  });
   app.get('/boards/:boardId/tasks/:taskId/history', async (r, reply) => {
     const u = await user(r, reply),
       b = id(r, 'boardId'),
@@ -1827,15 +1888,43 @@ export async function buildApp() {
     if (!b.success || !t.success || !(await boardOr404(b.data, u.id, reply)))
       return;
     if (!p.success) return reply.code(400).send({ code: 'VALIDATION_ERROR' });
-    if (!(await activeTask(b.data, t.data)))
-      return reply.code(404).send({ code: 'TASK_NOT_FOUND' });
+    const task = await activeTask(b.data, t.data);
+    if (!task) return reply.code(404).send({ code: 'TASK_NOT_FOUND' });
+    const board = (
+      await db
+        .select({ id: boards.id, name: boards.name })
+        .from(boards)
+        .where(eq(boards.id, b.data))
+        .limit(1)
+    )[0];
+    if (!board) return reply.code(404).send({ code: 'BOARD_NOT_FOUND' });
     const comment = {
       id: crypto.randomUUID(),
       taskId: t.data,
       authorId: u.id,
       body: p.data.body,
     };
-    await db.insert(taskComments).values(comment);
+    const accessible = new Set<string>();
+    for (const mentionedId of mentionUserIds(p.data.body)) {
+      if (mentionedId !== u.id && (await member(b.data, mentionedId)))
+        accessible.add(mentionedId);
+    }
+    await db.transaction(async (tx) => {
+      await tx.insert(taskComments).values(comment);
+      await insertNotificationDrafts(
+        tx,
+        planMentions({
+          body: p.data.body,
+          authorId: u.id,
+          actorName: displayName(u),
+          board,
+          task: { id: task.id, title: task.title },
+          commentId: comment.id,
+          accessibleUserIds: accessible,
+          createId: () => crypto.randomUUID(),
+        }),
+      );
+    });
     return reply.code(201).send({
       comment: {
         id: comment.id,
@@ -3077,6 +3166,22 @@ export async function buildApp() {
         await tx
           .insert(boardMembers)
           .values({ boardId: b.data, userId: p.data.userId, role: 'member' });
+        const board = (
+          await tx
+            .select({ id: boards.id, name: boards.name })
+            .from(boards)
+            .where(eq(boards.id, b.data))
+            .limit(1)
+        )[0];
+        if (board) {
+          const draft = planMemberAdded({
+            id: crypto.randomUUID(),
+            recipientId: p.data.userId,
+            actor: { id: u.id, name: displayName(u) },
+            board,
+          });
+          if (draft) await insertNotificationDrafts(tx, [draft]);
+        }
         return true;
       });
       if (!added) return reply.code(404).send({ code: 'USER_NOT_FOUND' });

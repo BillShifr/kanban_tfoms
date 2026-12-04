@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseNotificationAction } from './action-url';
 import {
-  FIXTURE_CARD_ID,
-  createFixtureNotifications,
-  createLiveBulkMoves,
-  retargetNotification,
-} from './fixtures';
-import {
   filterNotificationGroups,
   groupNotifications,
   markItemsRead,
@@ -50,27 +44,37 @@ function mention(
   };
 }
 
-function move(id: string, createdAt: string, batchId?: string): Notification {
+function bulk(createdAt: string, count: number): Notification {
   return {
-    id,
-    type: 'card.moved',
+    id: `bulk-${createdAt}`,
+    type: 'card.bulk_moved',
     actor: actor('Иван Соколов'),
-    target: {
-      kind: 'card',
-      id,
-      title: id,
-      boardId: 'board-1',
-      boardName: 'Сопровождение',
-    },
+    target: { kind: 'board', id: 'board-1', name: 'Сопровождение' },
     payload: {
-      batchId,
-      cardTitle: id,
-      fromColumn: 'Бэклог',
-      toColumn: 'В работе',
+      cards: Array.from({ length: count }, (_, index) => ({
+        id: `card-${index + 1}`,
+        title: `Карточка ${index + 1}`,
+        actionUrl: `/boards/board-1/cards/card-${index + 1}`,
+        fromColumn: 'Бэклог',
+        toColumn: 'В работе',
+      })),
     },
     isRead: false,
     createdAt,
-    actionUrl: `/boards/board-1/cards/${id}`,
+    actionUrl: '/boards/board-1',
+  };
+}
+
+function invite(createdAt: string): Notification {
+  return {
+    id: `invite-${createdAt}`,
+    type: 'board.member_added',
+    actor: actor('Елена Волкова'),
+    target: { kind: 'board', id: 'board-1', name: 'Сопровождение' },
+    payload: {},
+    isRead: false,
+    createdAt,
+    actionUrl: '/boards/board-1',
   };
 }
 
@@ -126,56 +130,40 @@ describe('notification grouping', () => {
     expect(groups[0]?.actorsLabel).toBe('Иван и ещё 3 человека');
   });
 
-  it('collapses a bulk move into one expandable notification and one toast group', () => {
-    const moves = createLiveBulkMoves(now);
-    expect(moves).toHaveLength(20);
-    const groups = groupNotifications(moves);
+  it('keeps a bulk move as one expandable notification', () => {
+    const groups = groupNotifications([bulk('2026-12-01T12:00:00', 20)]);
     expect(groups).toHaveLength(1);
     expect(groups[0]?.expandable).toBe(true);
-    expect(groups[0]?.notifications).toHaveLength(20);
+    expect(groups[0]?.notifications).toHaveLength(1);
+    expect(groups[0]?.notifications[0]?.payload.cards).toHaveLength(20);
     expect(groups[0]?.title).toBe(
       'Перемещено 20 карточек на доске «Сопровождение»',
     );
-    expect(groups[0]?.isRead).toBe(false);
-    expect(groups[0]?.actionUrl).toBe('/boards/fixture-board');
+    expect(groups[0]?.actionUrl).toBe('/boards/board-1');
+    expect(parseNotificationAction(groups[0]?.actionUrl ?? '')).toEqual({
+      kind: 'board',
+      boardId: 'board-1',
+    });
   });
 
-  it('collapses a short move burst and keeps a later move separate', () => {
-    const burst = groupNotifications([
-      move('one', '2026-12-04T10:00:00'),
-      move('two', '2026-12-04T10:04:00'),
+  it('groups mentions, an invite, and a bulk move by date', () => {
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    yesterday.setHours(15, 10, 0, 0);
+    const groups = groupNotifications([
+      mention('c1', 'Павел Орлов', '2026-12-04T11:10:00'),
+      mention('c2', 'Мария Лебедева', '2026-12-04T11:25:00'),
+      mention('c3', 'Иван Соколов', '2026-12-04T11:48:00'),
+      invite(yesterday.toISOString()),
+      bulk('2026-11-30T12:00:00', 20),
     ]);
-    expect(burst).toHaveLength(1);
-    expect(burst[0]?.title).toBe(
-      'Перемещено 2 карточки на доске «Сопровождение»',
-    );
-    const apart = groupNotifications([
-      move('early', '2026-12-04T08:00:00'),
-      move('late', '2026-12-04T12:00:00'),
-    ]);
-    expect(apart).toHaveLength(2);
-  });
-
-  it('seeds mentions, an offline invite, and date groups', () => {
-    const groups = groupNotifications(createFixtureNotifications(now));
-    expect(
-      groups.filter((group) => group.type === 'comment.mentioned'),
-    ).toHaveLength(1);
     expect(
       groups.find((group) => group.type === 'comment.mentioned')?.title,
     ).toBe('Вас упомянули в 3 комментариях');
-    const invite = groups.find((group) => group.type === 'board.member_added');
-    expect(invite?.title).toBe('Вас добавили на доску «Сопровождение»');
-    expect(invite?.isRead).toBe(false);
+    expect(
+      groups.find((group) => group.type === 'board.member_added')?.title,
+    ).toBe('Вас добавили на доску «Сопровождение»');
     expect(groupByDate(groups, now).map((section) => section.label)).toEqual([
-      'Сегодня',
-      'Вчера',
-    ]);
-    const withBulk = groupNotifications([
-      ...createFixtureNotifications(now),
-      ...createLiveBulkMoves(now),
-    ]);
-    expect(groupByDate(withBulk, now).map((section) => section.label)).toEqual([
       'Сегодня',
       'Вчера',
       'Ранее',
@@ -188,59 +176,16 @@ describe('notification grouping', () => {
       'comment.mentioned': 'off' as const,
     };
     const visible = selectInAppNotifications(
-      [...createFixtureNotifications(now), ...createLiveBulkMoves(now)],
+      [
+        mention('c1', 'Иван Соколов', '2026-12-04T11:00:00'),
+        bulk('2026-12-04T11:00:00', 2),
+      ],
       preferences,
     );
     expect(visible.some((item) => item.type === 'comment.mentioned')).toBe(
       false,
     );
-    expect(
-      groupNotifications(visible).some(
-        (group) => group.type === 'comment.mentioned',
-      ),
-    ).toBe(false);
-  });
-
-  it('retargets the mention card and leaves bulk card ids intact', () => {
-    const mentionItem = createFixtureNotifications(now).find(
-      (item) => item.id === 'mention-3',
-    );
-    expect(mentionItem).toBeTruthy();
-    const bound = retargetNotification(mentionItem!, {
-      boardId: 'board-live',
-      boardName: 'Живая доска',
-      cardId: 'card-live',
-      cardTitle: 'Живая задача',
-    });
-    expect(bound.target).toMatchObject({
-      kind: 'card',
-      id: 'card-live',
-      title: 'Живая задача',
-      boardId: 'board-live',
-      boardName: 'Живая доска',
-    });
-    expect(bound.actionUrl).toBe(
-      '/boards/board-live/cards/card-live?comment=comment-3',
-    );
-    expect(parseNotificationAction(bound.actionUrl)).toEqual({
-      kind: 'card',
-      boardId: 'board-live',
-      cardId: 'card-live',
-      commentId: 'comment-3',
-    });
-
-    const bulk = retargetNotification(createLiveBulkMoves(now)[0]!, {
-      boardId: 'board-live',
-      boardName: 'Живая доска',
-      cardId: 'card-live',
-      cardTitle: 'Живая задача',
-    });
-    expect(bulk.target.kind === 'card' && bulk.target.id).not.toBe(
-      FIXTURE_CARD_ID,
-    );
-    expect(bulk.target.kind === 'card' && bulk.target.id).not.toBe('card-live');
-    expect(bulk.target.kind === 'card' && bulk.target.boardId).toBe(
-      'board-live',
-    );
+    expect(visible).toHaveLength(1);
+    expect(visible[0]?.type).toBe('card.bulk_moved');
   });
 });

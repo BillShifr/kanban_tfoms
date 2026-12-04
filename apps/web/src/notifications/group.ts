@@ -12,8 +12,6 @@ import type {
   NotificationType,
 } from './types';
 
-const MOVE_WINDOW_MS = 10 * 60 * 1000;
-
 function timeValue(iso: string) {
   const value = Date.parse(iso);
   return Number.isNaN(value) ? 0 : value;
@@ -29,32 +27,11 @@ function boardNameOf(item: Notification) {
     : item.target.boardName;
 }
 
-function cardTitleOf(item: Notification) {
-  if (item.payload.cardTitle) return item.payload.cardTitle;
-  return item.target.kind === 'card' ? item.target.title : 'Карточка';
-}
-
 function groupKey(item: Notification) {
   if (item.type === 'comment.mentioned' && item.target.kind === 'card')
     return `mention:${item.target.id}`;
-  if (item.type === 'card.moved' && item.payload.batchId)
-    return `move:${boardIdOf(item)}:batch:${item.payload.batchId}`;
-  if (item.type === 'card.moved') return `move:${item.id}`;
-  const batch = item.payload.batchId ?? item.id;
-  return `member:${boardIdOf(item)}:${batch}`;
-}
-
-function matchingBurst(groups: NotificationGroup[], item: Notification) {
-  if (item.type !== 'card.moved' || item.payload.batchId) return undefined;
-  const boardId = boardIdOf(item);
-  const stamp = timeValue(item.createdAt);
-  return groups.find((group) => {
-    const newest = group.notifications[0];
-    if (!newest || group.type !== 'card.moved' || newest.payload.batchId)
-      return false;
-    if (boardIdOf(newest) !== boardId) return false;
-    return Math.abs(timeValue(newest.createdAt) - stamp) <= MOVE_WINDOW_MS;
-  });
+  if (item.type === 'card.bulk_moved') return `bulk:${item.id}`;
+  return `member:${boardIdOf(item)}:${item.id}`;
 }
 
 function actorNames(items: Notification[]) {
@@ -69,10 +46,12 @@ function titleFor(type: NotificationType, items: Notification[]) {
   const newest = items[0];
   if (!newest) return 'Уведомление';
   if (type === 'comment.mentioned') return mentionTitle(items.length);
-  if (type === 'card.moved') {
-    if (items.length === 1)
-      return `Перемещена карточка «${cardTitleOf(newest)}» на доске «${boardNameOf(newest)}»`;
-    return cardsMovedTitle(items.length, boardNameOf(newest));
+  if (type === 'card.bulk_moved') {
+    const cards = newest.payload.cards ?? [];
+    const count = cards.length || 1;
+    if (count === 1)
+      return `Перемещена карточка «${cards[0]?.title ?? 'Карточка'}» на доске «${boardNameOf(newest)}»`;
+    return cardsMovedTitle(count, boardNameOf(newest));
   }
   if (items.length === 1) return memberAddedTitle(boardNameOf(newest));
   const label = formatActorsLabel(actorNames(items)) ?? 'Коллеги';
@@ -82,8 +61,7 @@ function titleFor(type: NotificationType, items: Notification[]) {
 function actionFor(type: NotificationType, items: Notification[]) {
   const newest = items[0];
   if (!newest) return '/';
-  if (type === 'card.moved' && items.length > 1)
-    return boardActionUrl(boardIdOf(newest));
+  if (type === 'card.bulk_moved') return boardActionUrl(boardIdOf(newest));
   return newest.actionUrl;
 }
 
@@ -94,11 +72,6 @@ export function groupNotifications(items: Notification[]): NotificationGroup[] {
   const groups: NotificationGroup[] = [];
   const index = new Map<string, NotificationGroup>();
   for (const item of sorted) {
-    const burst = matchingBurst(groups, item);
-    if (burst) {
-      burst.notifications.push(item);
-      continue;
-    }
     const key = groupKey(item);
     const existing = index.get(key);
     if (existing) {
@@ -127,7 +100,8 @@ export function groupNotifications(items: Notification[]): NotificationGroup[] {
     group.actorsLabel = formatActorsLabel(actorNames(group.notifications));
     group.actionUrl = actionFor(group.type, group.notifications);
     group.expandable =
-      group.type === 'card.moved' && group.notifications.length > 1;
+      group.type === 'card.bulk_moved' &&
+      (group.notifications[0]?.payload.cards?.length ?? 0) > 1;
   }
   return groups;
 }

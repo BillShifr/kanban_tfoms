@@ -9,21 +9,16 @@ import {
 import { useState } from 'react';
 import { initials } from './copy';
 import { formatNotificationTime } from './time';
-import type {
-  Notification,
-  NotificationGroup,
-  NotificationType,
-} from './types';
+import type { NotificationGroup, NotificationType } from './types';
 
 function TypeIcon({ type }: { type: NotificationType }) {
   if (type === 'comment.mentioned') return <MessageCircle size={18} />;
-  if (type === 'card.moved') return <ArrowRight size={18} />;
+  if (type === 'card.bulk_moved') return <ArrowRight size={18} />;
   return <UsersRound size={18} />;
 }
 
-function cardLabel(item: Notification) {
-  if (item.payload.cardTitle) return item.payload.cardTitle;
-  return item.target.kind === 'card' ? item.target.title : item.target.name;
+function bulkCards(group: NotificationGroup) {
+  return group.notifications.flatMap((item) => item.payload.cards ?? []);
 }
 
 export function NotificationItem({
@@ -39,6 +34,7 @@ export function NotificationItem({
 }) {
   const [expanded, setExpanded] = useState(false);
   const actor = group.notifications.find((item) => item.actor)?.actor;
+  const cards = bulkCards(group);
   const open = (url: string) => {
     onMarkRead(group.notifications.map((item) => item.id));
     onOpen(url);
@@ -105,13 +101,13 @@ export function NotificationItem({
           className="notification-bulk-list"
           data-testid="notification-bulk-list"
         >
-          {group.notifications.map((item) => (
-            <li key={item.id}>
-              <button type="button" onClick={() => open(item.actionUrl)}>
-                <strong>{cardLabel(item)}</strong>
-                {item.payload.fromColumn && item.payload.toColumn && (
+          {cards.map((card) => (
+            <li key={card.id}>
+              <button type="button" onClick={() => open(card.actionUrl)}>
+                <strong>{card.title}</strong>
+                {card.fromColumn && card.toColumn && (
                   <span>
-                    {item.payload.fromColumn} → {item.payload.toColumn}
+                    {card.fromColumn} → {card.toColumn}
                   </span>
                 )}
               </button>
