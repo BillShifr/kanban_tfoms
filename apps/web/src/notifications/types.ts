@@ -1,0 +1,17 @@
+export {
+  notificationTypes,
+  type Notification,
+  type NotificationActor,
+  type NotificationBoardTarget,
+  type NotificationCardRef,
+  type NotificationCardTarget,
+  type NotificationChannel,
+  type NotificationDocument,
+  type NotificationDraft,
+  type NotificationGroup,
+  type NotificationPayload,
+  type NotificationPreferences,
+  type NotificationTab,
+  type NotificationTarget,
+  type NotificationType,
+} from '../../../api/src/notifications/types.ts';

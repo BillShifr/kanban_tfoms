@@ -108,6 +108,11 @@ import 'dayjs/locale/ru';
 import './styles.css';
 import { TeamProgress } from './TeamProgress';
 import { RewardAvatar } from './RewardAvatar';
+import { NotificationCenter } from './notifications/NotificationCenter';
+import {
+  parseNotificationAction,
+  type ParsedNotificationAction,
+} from './notifications/action-url';
 type AccountRole = 'superadmin' | 'admin' | 'manager' | 'user';
 type User = {
   id: string;
@@ -2616,6 +2621,31 @@ function KanbanColumn({
                 >
                   Переименовать
                 </Menu.Item>
+                {data.columns
+                  .filter((target) => target.id !== column.id)
+                  .map((target) => (
+                    <Menu.Item
+                      key={target.id}
+                      disabled={!hasActiveTasks || busy}
+                      onClick={() => {
+                        const taskIds = column.tasks
+                          .filter((task) => !task.archivedAt)
+                          .map((task) => task.id);
+                        if (!taskIds.length) return;
+                        void run(() =>
+                          api(`/boards/${boardId}/tasks/bulk-move`, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              columnId: target.id,
+                              taskIds,
+                            }),
+                          }),
+                        );
+                      }}
+                    >
+                      Переместить все в «{target.name}»
+                    </Menu.Item>
+                  ))}
                 <Menu.Item
                   color="red"
                   leftSection={<Archive size={15} />}
@@ -2996,12 +3026,16 @@ function TaskComments({
   boardId,
   taskId,
   archived,
+  focusCommentId,
+  members,
   onDraftChange,
   onBusyChange,
 }: {
   boardId: string;
   taskId: string;
   archived: boolean;
+  focusCommentId?: string | null;
+  members: Person[];
   onDraftChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -3013,6 +3047,7 @@ function TaskComments({
       refetchInterval: 15000,
     }),
     [body, setBody] = useState(''),
+    [mention, setMention] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
@@ -3035,6 +3070,25 @@ function TaskComments({
         /* Keep unread state until a successful acknowledgement. */
       });
   }, [comments.data, comments.dataUpdatedAt, boardId, taskId, queryClient]);
+  useEffect(() => {
+    const root = section.current;
+    if (!root) return;
+    root.removeAttribute('data-focused');
+    for (const node of root.querySelectorAll('[data-focused="true"]'))
+      node.removeAttribute('data-focused');
+    if (!focusCommentId || comments.isLoading) return;
+    const list = comments.data?.comments ?? [];
+    const match = list.find((comment) => comment.id === focusCommentId);
+    const fallback = list[list.length - 1];
+    const target = match
+      ? document.getElementById(`task-comment-${match.id}`)
+      : fallback
+        ? document.getElementById(`task-comment-${fallback.id}`)
+        : root;
+    if (!target) return;
+    target.setAttribute('data-focused', 'true');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focusCommentId, comments.data, comments.isLoading]);
   return (
     <section
       ref={section}
@@ -3092,6 +3146,33 @@ function TaskComments({
             maxLength={4000}
             required
           />
+          {members.length > 0 && (
+            <Select
+              label="Упомянуть участника"
+              placeholder="Добавить в комментарий"
+              searchable
+              clearable
+              value={mention}
+              onChange={(value) => {
+                setMention(null);
+                if (!value) return;
+                const person = members.find((item) => item.id === value);
+                if (!person) return;
+                const token = `@[${personLabel(person)}](${person.id})`;
+                if (body.includes(`(${person.id})`)) return;
+                const next = body.trim()
+                  ? `${body.trimEnd()} ${token} `
+                  : `${token} `;
+                setBody(next);
+                onDraftChange(true);
+              }}
+              data={members.map((person) => ({
+                value: person.id,
+                label: personLabel(person),
+              }))}
+              comboboxProps={{ withinPortal: true }}
+            />
+          )}
           <Button type="submit" loading={busy} disabled={!body.trim()}>
             Отправить комментарий
           </Button>
@@ -3110,7 +3191,12 @@ function TaskComments({
       ) : comments.data?.comments.length ? (
         <ol aria-label="Комментарии к задаче">
           {comments.data.comments.map((comment) => (
-            <li key={comment.id} data-testid="task-comment">
+            <li
+              key={comment.id}
+              id={`task-comment-${comment.id}`}
+              className="task-comment"
+              data-testid="task-comment"
+            >
               <div>
                 <strong>{personLabel(comment.author)}</strong>
                 <time dateTime={comment.createdAt}>
@@ -3221,12 +3307,14 @@ function TaskModal({
   data,
   task,
   currentUser,
+  focusCommentId,
   close,
   refresh,
 }: {
   data: Payload;
   task: Task;
   currentUser: User;
+  focusCommentId?: string | null;
   close: () => void;
   refresh: () => Promise<unknown>;
 }) {
@@ -3665,6 +3753,8 @@ function TaskModal({
               boardId={data.board.id}
               taskId={task.id}
               archived={Boolean(task.archivedAt)}
+              focusCommentId={focusCommentId}
+              members={data.members ?? []}
               onDraftChange={setCommentDirty}
               onBusyChange={setCommentBusy}
             />
@@ -5243,6 +5333,9 @@ function Workspace({
     [archiveOpen, setArchiveOpen] = useState(false),
     [usersOpen, setUsersOpen] = useState(false),
     [profileOpen, setProfileOpen] = useState(false),
+    [pendingNotification, setPendingNotification] =
+      useState<ParsedNotificationAction | null>(null),
+    [focusCommentId, setFocusCommentId] = useState<string | null>(null),
     [rewardsHeader, setRewardsHeader] = useState<HTMLDivElement | null>(null),
     [mobileSidebarOpen, setMobileSidebarOpen] = useState(false),
     [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -5377,6 +5470,17 @@ function Workspace({
     enabled: !!selected,
     refetchInterval: 15000,
   });
+  useEffect(() => {
+    if (!pendingNotification || pendingNotification.kind !== 'card') return;
+    if (!board.data || board.data.board.id !== pendingNotification.boardId)
+      return;
+    const task =
+      board.data.columns
+        .flatMap((column) => column.tasks)
+        .find((item) => item.id === pendingNotification.cardId) ?? null;
+    if (task) setOpen(task);
+    setPendingNotification(null);
+  }, [pendingNotification, board.data]);
   useEffect(() => {
     if (!selected?.id || !board.isSuccess || board.isFetching) return;
     void q.invalidateQueries({ queryKey: ['boards'] });
@@ -5605,6 +5709,23 @@ function Workspace({
       departmentDeleted={departmentDeleted}
     />
   );
+  const openNotification = (url: string) => {
+    const action = parseNotificationAction(url);
+    if (!action) return;
+    const boardItem = (boards.data?.boards ?? []).find(
+      (item) => item.id === action.boardId,
+    );
+    if (!boardItem) return;
+    if (boardItem.id !== selected?.id) selectBoard(boardItem, false);
+    if (action.kind === 'board') {
+      setPendingNotification(null);
+      setFocusCommentId(null);
+      setOpen(null);
+      return;
+    }
+    setFocusCommentId(action.commentId ?? null);
+    setPendingNotification(action);
+  };
   return (
     <main
       className={`workspace${sidebarCollapsed ? ' sidebar-collapsed' : ''}${teamRailCollapsed ? ' team-rail-collapsed' : ''}`}
@@ -5631,6 +5752,7 @@ function Workspace({
           {user.email}
         </span>
         <div className="header-rewards-slot" ref={setRewardsHeader} />
+        <NotificationCenter onNavigate={openNotification} />
         <UserMenu
           user={user}
           logout={logout}
@@ -5897,7 +6019,10 @@ function Workspace({
                 boardId={selected.id}
                 canManage={Boolean(canManage)}
                 visible={visible}
-                open={setOpen}
+                open={(task) => {
+                  setFocusCommentId(null);
+                  setOpen(task);
+                }}
                 refresh={refresh}
               />
               {createPortal(
@@ -5918,7 +6043,11 @@ function Workspace({
           data={board.data}
           task={task}
           currentUser={user}
-          close={() => setOpen(null)}
+          focusCommentId={focusCommentId}
+          close={() => {
+            setFocusCommentId(null);
+            setOpen(null);
+          }}
           refresh={refresh}
         />
       )}{' '}

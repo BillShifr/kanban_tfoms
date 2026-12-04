@@ -1020,4 +1020,199 @@ database('PostgreSQL invariants', () => {
       await testPool.query('delete from users where id=$1', [userId]);
     }
   });
+
+  it('writes notifications only for the action recipient', async () => {
+    const adminId = crypto.randomUUID();
+    const memberId = crypto.randomUUID();
+    const strangerId = crypto.randomUUID();
+    const departmentId = crypto.randomUUID();
+    const boardId = crypto.randomUUID();
+    const sourceId = crypto.randomUUID();
+    const targetId = crypto.randomUUID();
+    const adminToken = crypto.randomBytes(32).toString('base64url');
+    const memberToken = crypto.randomBytes(32).toString('base64url');
+    const strangerToken = crypto.randomBytes(32).toString('base64url');
+    const taskIds = Array.from({ length: 3 }, () => crypto.randomUUID());
+    await testPool.query(
+      `insert into users(id,email,password_hash,role,first_name,last_name)
+       values ($1,$2,'hash','superadmin','Анна','Админова'),
+              ($3,$4,'hash','user','Пётр','Участников'),
+              ($5,$6,'hash','user','Чужой','Человек')`,
+      [
+        adminId,
+        `${adminId}@example.test`,
+        memberId,
+        `${memberId}@example.test`,
+        strangerId,
+        `${strangerId}@example.test`,
+      ],
+    );
+    await testPool.query(
+      `insert into sessions(id,user_id,token_hash,expires_at)
+       values ($1,$2,$3,now() + interval '1 hour'),
+              ($4,$5,$6,now() + interval '1 hour'),
+              ($7,$8,$9,now() + interval '1 hour')`,
+      [
+        crypto.randomUUID(),
+        adminId,
+        hashToken(adminToken),
+        crypto.randomUUID(),
+        memberId,
+        hashToken(memberToken),
+        crypto.randomUUID(),
+        strangerId,
+        hashToken(strangerToken),
+      ],
+    );
+    await testPool.query(`insert into departments(id,name) values ($1,$2)`, [
+      departmentId,
+      `Отдел ${departmentId}`,
+    ]);
+    await testPool.query(
+      `insert into boards(id,name,department_id,created_by)
+       values ($1,'Живая доска',$2,$3)`,
+      [boardId, departmentId, adminId],
+    );
+    await testPool.query(
+      `insert into columns(id,board_id,name,position)
+       values ($1,$2,'Бэклог',1),($3,$2,'В работе',2)`,
+      [sourceId, boardId, targetId],
+    );
+    const app = await buildApp();
+    try {
+      const before = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: memberToken },
+      });
+      expect(before.statusCode).toBe(200);
+      expect(before.json()).toEqual({ notifications: [] });
+
+      const added = await app.inject({
+        method: 'POST',
+        url: `/boards/${boardId}/members`,
+        cookies: { kanban_session: adminToken },
+        payload: { userId: memberId },
+      });
+      expect(added.statusCode).toBe(201);
+      const invited = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: memberToken },
+      });
+      expect(invited.json().notifications).toMatchObject([
+        {
+          type: 'board.member_added',
+          isRead: false,
+          actionUrl: `/boards/${boardId}`,
+          target: { kind: 'board', name: 'Живая доска' },
+        },
+      ]);
+      const actorFeed = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: adminToken },
+      });
+      expect(actorFeed.json().notifications).toEqual([]);
+      for (const [index, taskId] of taskIds.entries())
+        await testPool.query(
+          `insert into tasks(id,board_id,column_id,title,author_id,assignee_id,position)
+           values ($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            taskId,
+            boardId,
+            sourceId,
+            `Карточка ${index + 1}`,
+            adminId,
+            memberId,
+            index + 1,
+          ],
+        );
+      const strangerFeed = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: strangerToken },
+      });
+      expect(strangerFeed.json().notifications).toEqual([]);
+
+      const comment = await app.inject({
+        method: 'POST',
+        url: `/boards/${boardId}/tasks/${taskIds[0]}/comments`,
+        cookies: { kanban_session: adminToken },
+        payload: {
+          body: `Нужна проверка @[Пётр Участников](${memberId})`,
+        },
+      });
+      expect(comment.statusCode).toBe(201);
+      const commentId = comment.json().comment.id as string;
+      const mentioned = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: memberToken },
+      });
+      const mention = mentioned
+        .json()
+        .notifications.find(
+          (item: { type: string }) => item.type === 'comment.mentioned',
+        );
+      expect(mention).toMatchObject({
+        isRead: false,
+        actionUrl: `/boards/${boardId}/cards/${taskIds[0]}?comment=${commentId}`,
+        payload: { commentId },
+      });
+
+      const moved = await app.inject({
+        method: 'POST',
+        url: `/boards/${boardId}/tasks/bulk-move`,
+        cookies: { kanban_session: adminToken },
+        payload: { columnId: targetId, taskIds },
+      });
+      expect(moved.statusCode).toBe(200);
+      expect(moved.json()).toEqual({ moved: 3 });
+      const afterMove = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: memberToken },
+      });
+      const bulk = afterMove
+        .json()
+        .notifications.filter(
+          (item: { type: string }) => item.type === 'card.bulk_moved',
+        );
+      expect(bulk).toHaveLength(1);
+      expect(bulk[0].payload.cards).toHaveLength(3);
+      const hidden = await app.inject({
+        method: 'POST',
+        url: `/notifications/${bulk[0].id}/read`,
+        cookies: { kanban_session: strangerToken },
+      });
+      expect(hidden.statusCode).toBe(404);
+      const marked = await app.inject({
+        method: 'POST',
+        url: '/notifications/read-all',
+        cookies: { kanban_session: memberToken },
+      });
+      expect(marked.statusCode).toBe(200);
+      expect(marked.json().updated).toBeGreaterThan(0);
+      const cleared = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        cookies: { kanban_session: memberToken },
+      });
+      expect(
+        cleared
+          .json()
+          .notifications.every((item: { isRead: boolean }) => item.isRead),
+      ).toBe(true);
+    } finally {
+      await app.close();
+      await testPool.query('delete from boards where id=$1', [boardId]);
+      await testPool.query('delete from departments where id=$1', [
+        departmentId,
+      ]);
+      await testPool.query('delete from users where id = any($1::uuid[])', [
+        [adminId, memberId, strangerId],
+      ]);
+    }
+  });
 });

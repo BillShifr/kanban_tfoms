@@ -4047,6 +4047,235 @@ a {
   }
 }
 
+.notification-bell {
+  flex: none;
+}
+.notification-bell.is-pulsing .mantine-Indicator-indicator {
+  animation: notification-badge-pulse 700ms ease-out 1;
+}
+@keyframes notification-badge-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  40% {
+    transform: scale(1.16);
+    box-shadow: 0 0 0 4px
+      color-mix(in srgb, var(--mantine-color-red-6) 22%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.notification-drawer {
+  background: color-mix(in srgb, var(--app-surface) 78%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
+  box-shadow: -18px 0 48px rgb(16 24 40 / 14%);
+  backdrop-filter: blur(18px) saturate(1.25);
+}
+.notification-drawer-header,
+.notification-drawer-title {
+  background: transparent;
+}
+.notification-drawer-title {
+  flex: 1;
+  margin-inline-end: 8px;
+}
+.notification-drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.notification-drawer-heading strong {
+  font-size: 16px;
+}
+.notification-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-x: hidden;
+}
+.notification-date {
+  margin: 0 2px 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.notification-item {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--app-border) 80%, transparent);
+  background: color-mix(in srgb, var(--app-surface) 72%, transparent);
+  box-shadow: 0 8px 24px rgb(16 24 40 / 6%);
+  transition:
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+.notification-item:hover {
+  background: color-mix(in srgb, var(--app-accent) 8%, var(--app-surface));
+  transform: translateX(4px);
+}
+.notification-item[data-unread='true'] {
+  background: color-mix(in srgb, var(--app-accent) 10%, var(--app-surface));
+}
+.notification-item-main {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 36px 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.notification-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.notification-copy strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.notification-type-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+.notification-unread-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--app-accent);
+}
+.notification-expand {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-muted);
+}
+.notification-expand:hover {
+  background: var(--app-canvas);
+  color: var(--app-text);
+}
+.notification-bulk-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 0 8px 8px 58px;
+  display: grid;
+  gap: 2px;
+  overflow: auto;
+  list-style: none;
+}
+.notification-bulk-list button {
+  width: 100%;
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.notification-bulk-list button:hover {
+  background: var(--app-canvas);
+}
+.notification-bulk-list strong {
+  font-size: 13px;
+}
+.notification-bulk-list span,
+.notification-empty {
+  color: var(--app-muted);
+}
+.notification-sections {
+  padding-bottom: 8px;
+}
+
+.notification-toasts {
+  position: fixed;
+  z-index: 450;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.notification-toast {
+  position: relative;
+  pointer-events: auto;
+  border: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
+  background: color-mix(in srgb, var(--app-surface) 88%, transparent);
+  box-shadow: 0 12px 40px rgb(16 24 40 / 16%);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+.notification-toast-open {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 40px 12px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.notification-toast-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.notification-toast-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.notification-toast-copy span {
+  color: var(--app-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.notification-toast-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.task-comments li[data-focused='true'],
+.task-comments[data-focused='true'] {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 3px var(--app-accent-soft);
+  scroll-margin: 72px;
+}
+
+@media (max-width: 760px) {
+  .notification-toasts {
+    bottom: 76px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

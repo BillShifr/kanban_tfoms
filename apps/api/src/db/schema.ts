@@ -11,6 +11,7 @@ import {
   uniqueIndex,
   check,
   boolean,
+  jsonb,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 export const userRole = pgEnum('user_role', [
@@ -351,6 +352,38 @@ export const taskComments = pgTable(
     check(
       'task_comments_body_check',
       sql`${t.body} = btrim(${t.body}) AND char_length(${t.body}) BETWEEN 1 AND 4000`,
+    ),
+  ],
+);
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').primaryKey(),
+    recipientId: uuid('recipient_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    actorId: uuid('actor_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    boardId: uuid('board_id').references(() => boards.id, {
+      onDelete: 'cascade',
+    }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    commentId: uuid('comment_id').references(() => taskComments.id, {
+      onDelete: 'cascade',
+    }),
+    payload: jsonb('payload').notNull(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('notifications_recipient_created_idx').on(
+      t.recipientId,
+      t.createdAt.desc(),
+      t.id.desc(),
     ),
   ],
 );
