@@ -4121,6 +4121,11 @@ a {
 .notification-item[data-unread='true'] {
   background: color-mix(in srgb, var(--app-accent) 10%, var(--app-surface));
 }
+.notification-item[data-unread='false'] .notification-copy,
+.notification-item[data-unread='false'] .notification-copy strong {
+  color: var(--app-muted);
+  font-weight: 500;
+}
 .notification-item-main {
   width: 100%;
   display: flex;
@@ -4150,8 +4155,105 @@ a {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--app-accent-soft);
-  color: var(--app-accent);
+  background: light-dark(
+    var(--mantine-color-blue-0),
+    var(--mantine-color-blue-9)
+  );
+  color: light-dark(var(--mantine-color-blue-7), var(--mantine-color-blue-2));
+}
+.notification-item[data-type='comment.mentioned'] .notification-type-icon {
+  background: light-dark(
+    var(--mantine-color-grape-0),
+    var(--mantine-color-grape-9)
+  );
+  color: light-dark(var(--mantine-color-grape-7), var(--mantine-color-grape-2));
+}
+.notification-item[data-type='card.bulk_moved'] .notification-type-icon {
+  background: light-dark(
+    var(--mantine-color-orange-0),
+    var(--mantine-color-orange-9)
+  );
+  color: light-dark(
+    var(--mantine-color-orange-7),
+    var(--mantine-color-orange-2)
+  );
+}
+.notification-item[data-type='card.created'] .notification-type-icon {
+  background: light-dark(
+    var(--mantine-color-teal-0),
+    var(--mantine-color-teal-9)
+  );
+  color: light-dark(var(--mantine-color-teal-7), var(--mantine-color-teal-2));
+}
+.notification-item[data-type='card.assigned'] .notification-type-icon {
+  background: light-dark(
+    var(--mantine-color-indigo-0),
+    var(--mantine-color-indigo-9)
+  );
+  color: light-dark(
+    var(--mantine-color-indigo-7),
+    var(--mantine-color-indigo-2)
+  );
+}
+.notification-item-row {
+  display: flex;
+  align-items: stretch;
+}
+.notification-item-row .notification-item-main {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+  padding-right: 12px;
+}
+.notification-item:has(.notification-expand) .notification-item-main {
+  padding-right: 36px;
+}
+.notification-seen {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 8px 8px 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: light-dark(
+    var(--mantine-color-gray-1),
+    var(--mantine-color-dark-6)
+  );
+  color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-gray-4));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.notification-seen[data-seen='true'] {
+  background: light-dark(
+    var(--mantine-color-teal-0),
+    var(--mantine-color-teal-9)
+  );
+  color: light-dark(var(--mantine-color-teal-8), var(--mantine-color-teal-2));
+}
+.notification-seen:disabled {
+  cursor: progress;
+}
+.notification-seen-error {
+  display: block;
+  padding: 0 12px 8px;
+  color: var(--mantine-color-red-7);
+  font-size: 12px;
+}
+.notification-bulk-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.notification-bulk-list .notification-bulk-open {
+  flex: 1;
+  min-width: 0;
+}
+.notification-bulk-list .notification-seen {
+  margin: 0;
 }
 .notification-unread-dot {
   width: 8px;
@@ -4198,8 +4300,31 @@ a {
   color: inherit;
   text-align: left;
 }
+.notification-bulk-list .notification-bulk-open {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.notification-bulk-list .notification-bulk-open strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notification-bulk-list .notification-seen {
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  margin: 0;
+  padding: 4px 8px;
+}
 .notification-bulk-list button:hover {
   background: var(--app-canvas);
+}
+.notification-bulk-list .notification-seen:hover {
+  background: light-dark(
+    var(--mantine-color-gray-2),
+    var(--mantine-color-dark-5)
+  );
 }
 .notification-bulk-list strong {
   font-size: 13px;
@@ -4262,6 +4387,80 @@ a {
   position: absolute;
   top: 8px;
   right: 8px;
+}
+.header-alerts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.backlog-required {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: light-dark(
+    var(--mantine-color-teal-0),
+    var(--mantine-color-teal-9)
+  );
+  color: light-dark(var(--mantine-color-teal-8), var(--mantine-color-teal-2));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.awareness-task {
+  border: 1px solid color-mix(in srgb, var(--app-border) 80%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--app-surface) 72%, transparent);
+}
+.awareness-task-open {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  padding: 10px 12px 4px;
+  font-weight: 700;
+  white-space: normal;
+  text-align: left;
+}
+.awareness-people {
+  margin: 0;
+  padding: 0 8px 8px;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.awareness-people li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.awareness-people li.is-overdue {
+  background: color-mix(
+    in srgb,
+    var(--mantine-color-orange-5) 14%,
+    transparent
+  );
+}
+.awareness-people svg {
+  color: var(--app-muted);
+}
+.awareness-people svg.is-seen {
+  color: light-dark(var(--mantine-color-teal-7), var(--mantine-color-teal-3));
+}
+.awareness-people span {
+  min-width: 0;
+  display: grid;
+}
+.awareness-people time,
+.awareness-people em,
+.awareness-age {
+  color: var(--app-muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.awareness-tasks {
+  padding-bottom: 8px;
 }
 .task-comments li[data-focused='true'],
 .task-comments[data-focused='true'] {

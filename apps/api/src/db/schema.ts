@@ -179,6 +179,7 @@ export const columns = pgTable(
     name: text('name').notNull(),
     position: numeric('position').notNull(),
     isCompletion: boolean('is_completion').notNull().default(false),
+    isBacklog: boolean('is_backlog').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -189,10 +190,21 @@ export const columns = pgTable(
     uniqueIndex('columns_one_active_completion_idx')
       .on(t.boardId)
       .where(sql`${t.archivedAt} IS NULL AND ${t.isCompletion}`),
+    uniqueIndex('columns_one_active_backlog_idx')
+      .on(t.boardId)
+      .where(sql`${t.archivedAt} IS NULL AND ${t.isBacklog}`),
     check('columns_position_positive', sql`${t.position} > 0`),
     check(
       'columns_archived_not_completion',
       sql`${t.archivedAt} IS NULL OR NOT ${t.isCompletion}`,
+    ),
+    check(
+      'columns_archived_not_backlog',
+      sql`${t.archivedAt} IS NULL OR NOT ${t.isBacklog}`,
+    ),
+    check(
+      'columns_backlog_not_completion',
+      sql`NOT (${t.isBacklog} AND ${t.isCompletion})`,
     ),
   ],
 );

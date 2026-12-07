@@ -5,12 +5,100 @@ import {
   planBulkMove,
   planMemberAdded,
   planMentions,
+  planTaskAssigned,
+  planTaskCreated,
 } from '../src/notifications/plan.js';
 
 const board = { id: 'board-1', name: 'Сопровождение' };
 const actor = { id: 'actor-1', name: 'Иван Соколов' };
 
 describe('notification writes', () => {
+  it('gives board viewers a general notice and the assignee only a personal one', () => {
+    let sequence = 0;
+    const drafts = planTaskCreated({
+      actor: { id: 'author', name: 'Анна Крылова' },
+      board,
+      task: { id: 'task-1', title: 'Электронный журнал' },
+      assigneeId: 'assignee',
+      viewerIds: ['member', 'assignee', 'author', 'member'],
+      createId: () => `note-${++sequence}`,
+    });
+    expect(drafts.map((draft) => [draft.recipientId, draft.type])).toEqual([
+      ['assignee', 'card.assigned'],
+      ['member', 'card.created'],
+    ]);
+    expect(drafts.some((draft) => draft.recipientId === 'author')).toBe(false);
+    expect(drafts.some((draft) => draft.recipientId === 'outsider')).toBe(
+      false,
+    );
+    expect(
+      drafts.filter((draft) => draft.recipientId === 'assignee'),
+    ).toHaveLength(1);
+    for (const draft of drafts) {
+      expect(draft.payload.detail).toEqual({
+        cardTitle: 'Электронный журнал',
+      });
+      expect(draft.payload.detail).not.toHaveProperty('excerpt');
+      expect(draft.payload.detail).not.toHaveProperty('description');
+      expect(draft.taskId).toBe('task-1');
+      expect(draft.payload.actionUrl).toBe('/boards/board-1/cards/task-1');
+    }
+    expect(drafts[1]?.payload.target).toMatchObject({
+      kind: 'card',
+      title: 'Электронный журнал',
+      boardName: 'Сопровождение',
+    });
+  });
+
+  it('skips an assignee who cannot see the board and still tells the members', () => {
+    const drafts = planTaskCreated({
+      actor,
+      board,
+      task: { id: 'task-2', title: 'Регламент' },
+      assigneeId: 'outsider',
+      viewerIds: ['member', actor.id],
+      createId: () => 'note-created',
+    });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      recipientId: 'member',
+      type: 'card.created',
+    });
+    expect(
+      planTaskAssigned({
+        actor,
+        board,
+        task: { id: 'task-2', title: 'Регламент' },
+        assigneeId: 'outsider',
+        viewerIds: ['member'],
+        createId: () => 'note-assigned',
+      }),
+    ).toEqual([]);
+  });
+
+  it('does not notify the author when they assign the task to themselves', () => {
+    expect(
+      planTaskCreated({
+        actor,
+        board,
+        task: { id: 'task-3', title: 'Своя' },
+        assigneeId: actor.id,
+        viewerIds: [actor.id, 'member'],
+        createId: () => 'note-self',
+      }).map((draft) => draft.recipientId),
+    ).toEqual(['member']);
+    expect(
+      planTaskAssigned({
+        actor,
+        board,
+        task: { id: 'task-3', title: 'Своя' },
+        assigneeId: actor.id,
+        viewerIds: [actor.id, 'member'],
+        createId: () => 'note-self-assigned',
+      }),
+    ).toEqual([]);
+  });
+
   it('records a board invite for the added person only', () => {
     const draft = planMemberAdded({
       id: 'note-1',

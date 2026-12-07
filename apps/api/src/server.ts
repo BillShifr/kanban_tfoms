@@ -56,18 +56,31 @@ import {
 import { assertBootstrapCredentials, loadRuntimeConfig } from './config.js';
 import { departmentInput, departmentWriteError } from './department-name.js';
 import { rewardsFor } from './rewards.js';
+import {
+  buildAwareness,
+  canReadAwareness,
+  unseenOrOverdueCount,
+} from './awareness/summary.js';
+import {
+  columnAfterRename,
+  columnArchiveRefusal,
+  completionTargetRefusal,
+} from './columns/rules.js';
 import { bulkMoveTasks } from './notifications/move.js';
 import { mentionUserIds } from './notifications/mentions.js';
 import {
   displayName,
   planMemberAdded,
   planMentions,
+  planTaskAssigned,
+  planTaskCreated,
 } from './notifications/plan.js';
 import {
   insertNotificationDrafts,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  markNotificationSeen,
 } from './notifications/store.js';
 const runtime = loadRuntimeConfig();
 const cookieName = 'kanban_session',
@@ -188,7 +201,7 @@ const fields = {
 };
 const taskCreate = z
   .object({
-    columnId: z.string().uuid(),
+    columnId: z.string().uuid().optional(),
     title: fields.title,
     description: fields.description.optional().default(''),
     assigneeId: fields.assigneeId.optional().default(null),
@@ -385,6 +398,31 @@ async function boardOr404(
   if (await member(boardId, userId, includeArchivedBoard)) return true;
   reply.code(404).send({ code: 'BOARD_NOT_FOUND' });
   return false;
+}
+function viewerIdList(result: unknown) {
+  const rows = Array.isArray(result)
+    ? result
+    : result &&
+        typeof result === 'object' &&
+        'rows' in result &&
+        Array.isArray(result.rows)
+      ? result.rows
+      : [];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== 'object' || !('id' in row)) return [];
+    const idValue = row.id;
+    return typeof idValue === 'string' ? [idValue] : [];
+  });
+}
+async function boardViewerIds(
+  executor: { execute: typeof db.execute },
+  boardId: string,
+) {
+  return viewerIdList(
+    await executor.execute(
+      sql`select u.id as id from users u where u.archived_at is null and kanban_has_board_access(${boardId}, u.id)`,
+    ),
+  );
 }
 async function activeTask(boardId: string, taskId: string) {
   return (
@@ -942,6 +980,23 @@ export async function buildApp() {
       return reply.code(404).send({ code: 'NOTIFICATION_NOT_FOUND' });
     return { notification };
   });
+  app.post('/notifications/:notificationId/seen', async (r, reply) => {
+    const u = await user(r, reply),
+      notificationId = id(r, 'notificationId');
+    if (!u) return;
+    if (!notificationId.success)
+      return reply.code(404).send({ code: 'NOTIFICATION_NOT_FOUND' });
+    const notification = await markNotificationSeen(
+      db,
+      u.id,
+      notificationId.data,
+    );
+    if (!notification)
+      return reply.code(404).send({ code: 'NOTIFICATION_NOT_FOUND' });
+    if (notification === 'NO_TASK')
+      return reply.code(409).send({ code: 'NOTIFICATION_NOT_TASK' });
+    return { notification };
+  });
   app.get('/departments', async (r, reply) => {
     const u = await user(r, reply);
     if (!u) return;
@@ -1256,6 +1311,7 @@ export async function buildApp() {
           boardId: board.id,
           name,
           position: String(i + 1),
+          isBacklog: i === 0,
           isCompletion: i === defaultColumns.length - 1,
         })),
       );
@@ -1304,6 +1360,7 @@ export async function buildApp() {
           name: boards.name,
           departmentId: boards.departmentId,
           createdAt: boards.createdAt,
+          ownerId: boards.createdBy,
         })
         .from(boards)
         .where(eq(boards.id, p.data))
@@ -1315,6 +1372,7 @@ export async function buildApp() {
           name: columns.name,
           position: columns.position,
           isCompletion: columns.isCompletion,
+          isBacklog: columns.isBacklog,
         })
         .from(columns)
         .where(and(eq(columns.boardId, p.data), isNull(columns.archivedAt)))
@@ -1396,6 +1454,99 @@ export async function buildApp() {
       })),
     };
   });
+  app.get('/boards/:boardId/awareness', async (r, reply) => {
+    const u = await user(r, reply),
+      b = id(r, 'boardId');
+    if (!u) return;
+    if (!b.success || !(await boardOr404(b.data, u.id, reply))) return;
+    const owner = (
+      await db
+        .select({ createdBy: boards.createdBy })
+        .from(boards)
+        .where(eq(boards.id, b.data))
+        .limit(1)
+    )[0];
+    if (!owner || !canReadAwareness(u.id, owner.createdBy))
+      return reply.code(403).send({ code: 'FORBIDDEN' });
+    const taskRows = await pool.query<{
+      id: string;
+      title: string;
+      createdAt: Date;
+      authorId: string;
+    }>(
+      `select t.id, t.title, t.created_at as "createdAt", t.author_id as "authorId"
+       from tasks t
+       join columns c on c.id = t.column_id
+       where t.board_id = $1
+         and t.archived_at is null
+         and c.archived_at is null
+         and c.is_backlog
+       order by t.created_at desc, t.id`,
+      [b.data],
+    );
+    const people = await pool.query<{
+      userId: string;
+      email: string;
+      firstName: string | null;
+      lastName: string | null;
+      accessSince: Date | null;
+    }>(
+      `select u.id as "userId", u.email,
+              u.first_name as "firstName", u.last_name as "lastName",
+              (select min(access_at) from (values
+                (case when u.role in ('superadmin', 'admin') then b.created_at end),
+                (bm.created_at),
+                (dm.created_at)
+              ) as access(access_at)) as "accessSince"
+       from boards b
+       join users u on u.archived_at is null
+         and kanban_has_board_access(b.id, u.id)
+       left join board_members bm on bm.board_id = b.id and bm.user_id = u.id
+       left join department_members dm
+         on dm.department_id = b.department_id and dm.user_id = u.id
+       where b.id = $1`,
+      [b.data],
+    );
+    const taskIds = taskRows.rows.map((task) => task.id);
+    const seen = taskIds.length
+      ? await pool.query<{
+          taskId: string;
+          userId: string;
+          acknowledgedAt: Date;
+        }>(
+          `select task_id as "taskId", user_id as "userId",
+                  acknowledged_at as "acknowledgedAt"
+           from task_acknowledgements
+           where task_id = any($1::uuid[])`,
+          [taskIds],
+        )
+      : { rows: [] };
+    const seenAt = new Map(
+      seen.rows.map((row) => [
+        `${row.taskId}:${row.userId}`,
+        row.acknowledgedAt.toISOString(),
+      ]),
+    );
+    const tasks = buildAwareness(
+      taskRows.rows.map((task) => ({
+        id: task.id,
+        title: task.title,
+        createdAt: task.createdAt.toISOString(),
+        people: people.rows
+          .filter((person) => person.userId !== task.authorId)
+          .map((person) => ({
+            userId: person.userId,
+            name: displayName(person),
+            seenAt: seenAt.get(`${task.id}:${person.userId}`) ?? null,
+            accessSince: person.accessSince
+              ? person.accessSince.toISOString()
+              : null,
+          })),
+      })),
+      new Date(),
+    );
+    return { tasks, unseenOrOverdueCount: unseenOrOverdueCount(tasks) };
+  });
   app.post('/boards/:boardId/tasks', async (r, reply) => {
     const u = await user(r, reply),
       b = id(r, 'boardId'),
@@ -1409,6 +1560,24 @@ export async function buildApp() {
       await tx.execute(
         sql`select id from boards where id = ${b.data} for update`,
       );
+      const requestedColumnId = p.data.columnId;
+      const backlog = requestedColumnId
+        ? null
+        : (
+            await tx
+              .select({ id: columns.id })
+              .from(columns)
+              .where(
+                and(
+                  eq(columns.boardId, b.data),
+                  eq(columns.isBacklog, true),
+                  isNull(columns.archivedAt),
+                ),
+              )
+              .limit(1)
+          )[0];
+      const columnId = requestedColumnId ?? backlog?.id;
+      if (!columnId) return 'COLUMN_NOT_FOUND' as const;
       const column = (
         await tx
           .select({
@@ -1418,7 +1587,7 @@ export async function buildApp() {
           .from(columns)
           .where(
             and(
-              eq(columns.id, p.data.columnId),
+              eq(columns.id, columnId),
               eq(columns.boardId, b.data),
               isNull(columns.archivedAt),
             ),
@@ -1430,14 +1599,12 @@ export async function buildApp() {
         await tx
           .select({ v: sql<string>`coalesce(max(${tasks.position}),0)` })
           .from(tasks)
-          .where(
-            and(eq(tasks.columnId, p.data.columnId), isNull(tasks.archivedAt)),
-          )
+          .where(and(eq(tasks.columnId, columnId), isNull(tasks.archivedAt)))
       )[0]!.v;
       const task = {
         id: crypto.randomUUID(),
         boardId: b.data,
-        columnId: p.data.columnId,
+        columnId,
         title: p.data.title,
         description: p.data.description,
         authorId: u.id,
@@ -1463,6 +1630,24 @@ export async function buildApp() {
           .values(
             p.data.labelIds.map((labelId) => ({ taskId: task.id, labelId })),
           );
+      const board = (
+        await tx
+          .select({ id: boards.id, name: boards.name })
+          .from(boards)
+          .where(eq(boards.id, b.data))
+          .limit(1)
+      )[0];
+      if (board) {
+        const drafts = planTaskCreated({
+          actor: { id: u.id, name: displayName(u) },
+          board,
+          task: { id: task.id, title: task.title },
+          assigneeId: task.assigneeId,
+          viewerIds: await boardViewerIds(tx, b.data),
+          createId: () => crypto.randomUUID(),
+        });
+        await insertNotificationDrafts(tx, drafts);
+      }
       return task;
     });
     if (result === 'COLUMN_NOT_FOUND')
@@ -1521,7 +1706,7 @@ export async function buildApp() {
         assignmentTouched &&
         (previous.assigneeId !== (p.data.assigneeId ?? null) ||
           previous.assigneeName !== (p.data.assigneeName ?? null))
-      )
+      ) {
         await tx.insert(taskEvents).values({
           id: crypto.randomUUID(),
           taskId: t.data,
@@ -1532,6 +1717,39 @@ export async function buildApp() {
           toAssigneeId: p.data.assigneeId ?? null,
           toAssigneeName: p.data.assigneeName ?? null,
         });
+        if (
+          p.data.assigneeId &&
+          p.data.assigneeId !== previous.assigneeId &&
+          p.data.assigneeId !== u.id
+        ) {
+          const taskRow = (
+            await tx
+              .select({ id: tasks.id, title: tasks.title })
+              .from(tasks)
+              .where(eq(tasks.id, t.data))
+              .limit(1)
+          )[0];
+          const board = (
+            await tx
+              .select({ id: boards.id, name: boards.name })
+              .from(boards)
+              .where(eq(boards.id, b.data))
+              .limit(1)
+          )[0];
+          if (taskRow && board)
+            await insertNotificationDrafts(
+              tx,
+              planTaskAssigned({
+                actor: { id: u.id, name: displayName(u) },
+                board,
+                task: taskRow,
+                assigneeId: p.data.assigneeId,
+                viewerIds: await boardViewerIds(tx, b.data),
+                createId: () => crypto.randomUUID(),
+              }),
+            );
+        }
+      }
     });
     return { task: { id: t.data } };
   });
@@ -3264,6 +3482,7 @@ export async function buildApp() {
           name: p.data.name,
           position: String(Number(max) + 1),
           isCompletion: false,
+          isBacklog: false,
         };
       await tx.insert(columns).values(created);
       return created;
@@ -3315,7 +3534,11 @@ export async function buildApp() {
       );
       const target = (
         await tx
-          .select({ id: columns.id, isCompletion: columns.isCompletion })
+          .select({
+            id: columns.id,
+            isCompletion: columns.isCompletion,
+            isBacklog: columns.isBacklog,
+          })
           .from(columns)
           .where(
             and(
@@ -3327,6 +3550,7 @@ export async function buildApp() {
           .limit(1)
       )[0];
       if (!target) return false;
+      if (completionTargetRefusal(target)) return 'BACKLOG_COLUMN' as const;
       if (target.isCompletion) return true;
       await tx
         .update(columns)
@@ -3355,6 +3579,8 @@ export async function buildApp() {
       `);
       return true;
     });
+    if (changed === 'BACKLOG_COLUMN')
+      return reply.code(409).send({ code: 'BACKLOG_COLUMN' });
     if (!changed) return reply.code(404).send({ code: 'COLUMN_NOT_FOUND' });
     return reply.code(204).send();
   });
@@ -3367,18 +3593,29 @@ export async function buildApp() {
     if (!b.success || !c.success || !(await member(b.data, u.id)))
       return reply.code(404).send({ code: 'BOARD_NOT_FOUND' });
     if (!p.success) return reply.code(400).send({ code: 'VALIDATION_ERROR' });
-    const result = await db
+    const current = (
+      await db
+        .select({
+          id: columns.id,
+          name: columns.name,
+          isBacklog: columns.isBacklog,
+        })
+        .from(columns)
+        .where(
+          and(
+            eq(columns.id, c.data),
+            eq(columns.boardId, b.data),
+            isNull(columns.archivedAt),
+          ),
+        )
+        .limit(1)
+    )[0];
+    if (!current) return reply.code(404).send({ code: 'COLUMN_NOT_FOUND' });
+    const renamed = columnAfterRename(current, p.data.name);
+    await db
       .update(columns)
-      .set({ name: p.data.name })
-      .where(
-        and(
-          eq(columns.id, c.data),
-          eq(columns.boardId, b.data),
-          isNull(columns.archivedAt),
-        ),
-      )
-      .returning({ id: columns.id });
-    if (!result[0]) return reply.code(404).send({ code: 'COLUMN_NOT_FOUND' });
+      .set({ name: renamed.name })
+      .where(eq(columns.id, current.id));
     return reply.code(204).send();
   });
   app.post('/boards/:boardId/columns/:columnId/archive', async (r, reply) => {
@@ -3397,6 +3634,7 @@ export async function buildApp() {
           .select({
             id: columns.id,
             isCompletion: columns.isCompletion,
+            isBacklog: columns.isBacklog,
           })
           .from(columns)
           .where(
@@ -3409,23 +3647,27 @@ export async function buildApp() {
           .limit(1)
       )[0];
       if (!target) return 'COLUMN_NOT_FOUND';
-      if (target.isCompletion) return 'COMPLETION_COLUMN';
-      if (
+      const hasTasks = Boolean(
         (
           await tx
             .select({ id: tasks.id })
             .from(tasks)
             .where(eq(tasks.columnId, c.data))
             .limit(1)
-        )[0]
-      )
-        return 'COLUMN_HAS_TASKS';
+        )[0],
+      );
       const activeColumns = await tx
         .select({ id: columns.id })
         .from(columns)
         .where(and(eq(columns.boardId, b.data), isNull(columns.archivedAt)))
         .limit(2);
-      if (activeColumns.length <= 1) return 'LAST_COLUMN';
+      const refusal = columnArchiveRefusal({
+        isBacklog: target.isBacklog,
+        isCompletion: target.isCompletion,
+        hasTasks,
+        activeColumnCount: activeColumns.length,
+      });
+      if (refusal) return refusal;
       await tx
         .update(columns)
         .set({ archivedAt: new Date() })

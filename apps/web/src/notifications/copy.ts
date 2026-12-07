@@ -55,6 +55,19 @@ export function memberAddedTitle(boardName: string) {
   return `Вас добавили на доску «${boardName}»`;
 }
 
+export function taskCreatedTitle(boardName: string, taskTitle: string) {
+  return `На доске «${boardName}» новая задача «${taskTitle}»`;
+}
+
+export function tasksCreatedBurstTitle(boardName: string, count: number) {
+  const word = ruPlural(count, 'новая задача', 'новые задачи', 'новых задач');
+  return `На доске «${boardName}» ${count} ${word}`;
+}
+
+export function taskAssignedTitle(taskTitle: string) {
+  return `Вам назначена задача «${taskTitle}»`;
+}
+
 export function unreadBellLabel(count: number) {
   if (count <= 0) return 'Уведомления';
   const word = ruPlural(

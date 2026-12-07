@@ -18,6 +18,7 @@ export function NotificationDrawer({
   now,
   onOpen,
   onMarkRead,
+  onSeen,
 }: {
   opened: boolean;
   onClose: () => void;
@@ -31,6 +32,7 @@ export function NotificationDrawer({
   now: Date;
   onOpen: (url: string) => void;
   onMarkRead: (ids: string[]) => void;
+  onSeen: (notificationId: string) => Promise<void>;
 }) {
   const visible = filterNotificationGroups(groups, tab);
   const sections = groupByDate(visible, now);
@@ -125,6 +127,7 @@ export function NotificationDrawer({
                     now={now}
                     onOpen={onOpen}
                     onMarkRead={onMarkRead}
+                    onSeen={onSeen}
                   />
                 ))}
               </Stack>

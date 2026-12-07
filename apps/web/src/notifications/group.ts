@@ -4,6 +4,9 @@ import {
   formatActorsLabel,
   memberAddedTitle,
   mentionTitle,
+  taskAssignedTitle,
+  taskCreatedTitle,
+  tasksCreatedBurstTitle,
 } from './copy';
 import type {
   Notification,
@@ -27,10 +30,19 @@ function boardNameOf(item: Notification) {
     : item.target.boardName;
 }
 
+const CREATED_BURST_MS = 10 * 60 * 1000;
+
+function cardTitleOf(item: Notification) {
+  if (item.target.kind === 'card') return item.target.title;
+  return item.payload.cardTitle ?? 'Задача';
+}
+
 function groupKey(item: Notification) {
   if (item.type === 'comment.mentioned' && item.target.kind === 'card')
     return `mention:${item.target.id}`;
   if (item.type === 'card.bulk_moved') return `bulk:${item.id}`;
+  if (item.type === 'card.created') return `created:${item.id}`;
+  if (item.type === 'card.assigned') return `assigned:${item.id}`;
   return `member:${boardIdOf(item)}:${item.id}`;
 }
 
@@ -53,6 +65,12 @@ function titleFor(type: NotificationType, items: Notification[]) {
       return `Перемещена карточка «${cards[0]?.title ?? 'Карточка'}» на доске «${boardNameOf(newest)}»`;
     return cardsMovedTitle(count, boardNameOf(newest));
   }
+  if (type === 'card.created') {
+    if (items.length === 1)
+      return taskCreatedTitle(boardNameOf(newest), cardTitleOf(newest));
+    return tasksCreatedBurstTitle(boardNameOf(newest), items.length);
+  }
+  if (type === 'card.assigned') return taskAssignedTitle(cardTitleOf(newest));
   if (items.length === 1) return memberAddedTitle(boardNameOf(newest));
   const label = formatActorsLabel(actorNames(items)) ?? 'Коллеги';
   return `${label} добавили вас на доску «${boardNameOf(newest)}»`;
@@ -72,6 +90,23 @@ export function groupNotifications(items: Notification[]): NotificationGroup[] {
   const groups: NotificationGroup[] = [];
   const index = new Map<string, NotificationGroup>();
   for (const item of sorted) {
+    if (item.type === 'card.created') {
+      const boardId = boardIdOf(item);
+      const burst = groups.find((group) => {
+        if (group.type !== 'card.created') return false;
+        const head = group.notifications[0];
+        const oldest = group.notifications[group.notifications.length - 1];
+        if (!head || !oldest || boardIdOf(head) !== boardId) return false;
+        return (
+          timeValue(oldest.createdAt) - timeValue(item.createdAt) <=
+          CREATED_BURST_MS
+        );
+      });
+      if (burst) {
+        burst.notifications.push(item);
+        continue;
+      }
+    }
     const key = groupKey(item);
     const existing = index.get(key);
     if (existing) {
@@ -100,8 +135,9 @@ export function groupNotifications(items: Notification[]): NotificationGroup[] {
     group.actorsLabel = formatActorsLabel(actorNames(group.notifications));
     group.actionUrl = actionFor(group.type, group.notifications);
     group.expandable =
-      group.type === 'card.bulk_moved' &&
-      (group.notifications[0]?.payload.cards?.length ?? 0) > 1;
+      (group.type === 'card.bulk_moved' &&
+        (group.notifications[0]?.payload.cards?.length ?? 0) > 1) ||
+      (group.type === 'card.created' && group.notifications.length > 1);
   }
   return groups;
 }
