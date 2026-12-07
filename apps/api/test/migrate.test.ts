@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { migrationAction, migrationChecksum } from '../src/migrate.js';
+import {
+  migrationAction,
+  migrationChecksum,
+  shippedMigrationRewrites,
+} from '../src/migrate.js';
 
 describe('migration checksum decisions', () => {
   it('hashes migration bytes deterministically', () => {
@@ -21,5 +25,23 @@ describe('migration checksum decisions', () => {
     expect(() => migrationAction('0007.sql', 'old', 'new')).toThrow(
       'Migration checksum mismatch for 0007.sql',
     );
+  });
+
+  it('records the corrected shipped backlog migration without reapplying it', () => {
+    const shipped = shippedMigrationRewrites['0026_backlog_awareness.sql'];
+    expect(shipped).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      migrationAction('0026_backlog_awareness.sql', shipped, 'corrected'),
+    ).toBe('rewrite');
+    expect(
+      migrationAction('0026_backlog_awareness.sql', 'corrected', 'corrected'),
+    ).toBe('skip');
+    expect(() =>
+      migrationAction(
+        '0026_backlog_awareness.sql',
+        'not-the-shipped-hash',
+        'corrected',
+      ),
+    ).toThrow('Migration checksum mismatch for 0026_backlog_awareness.sql');
   });
 });

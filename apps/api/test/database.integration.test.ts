@@ -1215,4 +1215,65 @@ database('PostgreSQL invariants', () => {
       ]);
     }
   });
+
+  it('returns 409 BACKLOG_COLUMN when the remaining backlog is archived', async () => {
+    const userId = crypto.randomUUID();
+    const departmentId = crypto.randomUUID();
+    const boardId = crypto.randomUUID();
+    const backlogId = crypto.randomUUID();
+    const taskId = crypto.randomUUID();
+    const token = crypto.randomBytes(32).toString('base64url');
+    await testPool.query(
+      `insert into users(id,email,password_hash,role)
+       values ($1,$2,'hash','superadmin')`,
+      [userId, `${userId}@example.test`],
+    );
+    await testPool.query(
+      `insert into sessions(id,user_id,token_hash,expires_at)
+       values ($1,$2,$3,now() + interval '1 hour')`,
+      [crypto.randomUUID(), userId, hashToken(token)],
+    );
+    await testPool.query(`insert into departments(id,name) values ($1,$2)`, [
+      departmentId,
+      `Отдел ${departmentId}`,
+    ]);
+    await testPool.query(
+      `insert into boards(id,name,department_id,created_by)
+       values ($1,'Баги и доработки ЭЖОГ',$2,$3)`,
+      [boardId, departmentId, userId],
+    );
+    await testPool.query(
+      `insert into columns(id,board_id,name,position,is_backlog)
+       values ($1,$2,'Бэклог',1,true)`,
+      [backlogId, boardId],
+    );
+    await testPool.query(
+      `insert into tasks(id,board_id,column_id,title,author_id,position)
+       values ($1,$2,$3,'Не потерять',$4,1)`,
+      [taskId, boardId, backlogId, userId],
+    );
+    const app = await buildApp();
+    try {
+      const archived = await app.inject({
+        method: 'POST',
+        url: `/boards/${boardId}/columns/${backlogId}/archive`,
+        cookies: { kanban_session: token },
+      });
+      expect(archived.statusCode).toBe(409);
+      expect(archived.json()).toEqual({ code: 'BACKLOG_COLUMN' });
+      const stillThere = await testPool.query(
+        'select id from tasks where id = $1 and column_id = $2',
+        [taskId, backlogId],
+      );
+      expect(stillThere.rowCount).toBe(1);
+    } finally {
+      await app.close();
+      await testPool.query('delete from boards where id = $1', [boardId]);
+      await testPool.query('delete from departments where id = $1', [
+        departmentId,
+      ]);
+      await testPool.query('delete from sessions where user_id = $1', [userId]);
+      await testPool.query('delete from users where id = $1', [userId]);
+    }
+  });
 });
