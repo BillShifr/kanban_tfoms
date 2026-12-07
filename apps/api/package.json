@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src test",
     "test": "vitest run",
-    "test:integration": "node -e \"if (!process.env.TEST_DATABASE_URL) throw new Error('TEST_DATABASE_URL is required')\" && vitest run test/database.integration.test.ts",
+    "test:integration": "node -e \"if (!process.env.TEST_DATABASE_URL) throw new Error('TEST_DATABASE_URL is required')\" && vitest run test/database.integration.test.ts test/backlog-merge.integration.test.ts",
     "db:migrate": "tsx src/migrate.ts",
     "db:migrate:compiled": "node dist/migrate.js"
   },
