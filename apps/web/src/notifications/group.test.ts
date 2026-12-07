@@ -65,6 +65,51 @@ function bulk(createdAt: string, count: number): Notification {
   };
 }
 
+function created(
+  id: string,
+  title: string,
+  createdAt: string,
+  boardId = 'board-1',
+  boardName = 'Сопровождение',
+): Notification {
+  return {
+    id,
+    type: 'card.created',
+    actor: actor('Анна Крылова'),
+    target: {
+      kind: 'card',
+      id,
+      title,
+      boardId,
+      boardName,
+    },
+    payload: { cardTitle: title },
+    isRead: false,
+    createdAt,
+    actionUrl: `/boards/${boardId}/cards/${id}`,
+  };
+}
+
+function assigned(id: string, title: string, createdAt: string): Notification {
+  return {
+    id,
+    type: 'card.assigned',
+    actor: actor('Анна Крылова'),
+    target: {
+      kind: 'card',
+      id,
+      title,
+      boardId: 'board-1',
+      boardName: 'Сопровождение',
+    },
+    payload: { cardTitle: title },
+    isRead: false,
+    seen: true,
+    createdAt,
+    actionUrl: `/boards/board-1/cards/${id}`,
+  };
+}
+
 function invite(createdAt: string): Notification {
   return {
     id: `invite-${createdAt}`,
@@ -128,6 +173,37 @@ describe('notification grouping', () => {
     ]);
     expect(groups[0]?.title).toBe('Вас упомянули в 4 комментариях');
     expect(groups[0]?.actorsLabel).toBe('Иван и ещё 3 человека');
+  });
+
+  it('collapses a burst of new tasks on one board and keeps assignment apart', () => {
+    const groups = groupNotifications([
+      created('a', 'Журнал', '2026-12-04T10:00:00'),
+      created('b', 'Регламент', '2026-12-04T10:04:00'),
+      created('c', 'Отчёт', '2026-12-04T10:08:00'),
+      created('other', 'Чужая', '2026-12-04T10:06:00', 'board-2', 'Архив'),
+      assigned('assigned-task', 'Личная', '2026-12-04T10:05:00'),
+    ]);
+    const burst = groups.find(
+      (group) => group.type === 'card.created' && group.expandable,
+    );
+    expect(burst?.title).toBe('На доске «Сопровождение» 3 новые задачи');
+    expect(burst?.notifications.map((item) => item.id)).toEqual([
+      'c',
+      'b',
+      'a',
+    ]);
+    expect(burst?.notifications.map((item) => item.actionUrl)).toEqual([
+      '/boards/board-1/cards/c',
+      '/boards/board-1/cards/b',
+      '/boards/board-1/cards/a',
+    ]);
+    expect(
+      groups.find((group) => group.notifications[0]?.id === 'other')?.title,
+    ).toBe('На доске «Архив» новая задача «Чужая»');
+    const personal = groups.find((group) => group.type === 'card.assigned');
+    expect(personal?.title).toBe('Вам назначена задача «Личная»');
+    expect(personal?.expandable).toBe(false);
+    expect(personal?.notifications[0]?.seen).toBe(true);
   });
 
   it('keeps a bulk move as one expandable notification', () => {

@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { NotificationBell } from './NotificationBell';
 import { NotificationDrawer } from './NotificationDrawer';
 import { ToastProvider, toastFromGroup, useToastPush } from './ToastProvider';
-import { useNotificationRead, useNotifications } from './client';
+import {
+  useNotificationRead,
+  useNotificationSeen,
+  useNotifications,
+} from './client';
 import { groupNotifications, unreadGroupCount } from './group';
 import {
   selectInAppNotifications,
@@ -23,6 +27,7 @@ function NotificationInbox({
   const { preferences } = useNotificationPreferences();
   const notifications = useNotifications();
   const { markRead, markAllRead } = useNotificationRead();
+  const { markSeen } = useNotificationSeen();
   const [tab, setTab] = useState<NotificationTab>('all');
   const [now, setNow] = useState(() => new Date());
   const [pulsing, setPulsing] = useState(false);
@@ -84,6 +89,7 @@ function NotificationInbox({
         now={now}
         onOpen={onNavigate}
         onMarkRead={(ids) => void markRead(ids)}
+        onSeen={markSeen}
       />
     </>
   );

@@ -82,6 +82,7 @@ import {
   GripVertical,
   History as HistoryIcon,
   KeyRound,
+  Lock,
   Menu as MenuIcon,
   MessageCircle,
   LogOut,
@@ -108,6 +109,7 @@ import 'dayjs/locale/ru';
 import './styles.css';
 import { TeamProgress } from './TeamProgress';
 import { RewardAvatar } from './RewardAvatar';
+import { AwarenessCenter } from './awareness/AwarenessCenter';
 import { NotificationCenter } from './notifications/NotificationCenter';
 import {
   parseNotificationAction,
@@ -143,6 +145,7 @@ type Board = {
   departmentId?: string | null;
   archivedAt?: string | null;
   newTaskCount?: number;
+  ownerId?: string;
 };
 type Department = { id: string; name: string; canManage?: boolean };
 type Person = {
@@ -205,6 +208,7 @@ type Column = {
   name: string;
   position: string;
   isCompletion: boolean;
+  isBacklog?: boolean;
   tasks: Task[];
 };
 type ArchivedColumn = { id: string; name: string; archivedAt: string };
@@ -292,6 +296,7 @@ const ru: Record<string, string> = {
   COLUMN_HAS_TASKS: 'Сначала переместите из колонки все задачи',
   COMPLETION_COLUMN:
     'Сначала назначьте другую колонку этапом завершения задачи',
+  BACKLOG_COLUMN: 'Беклог — обязательная колонка, её нельзя убрать с доски',
   COLUMN_ORDER_STALE: 'Состав колонок изменился. Обновите порядок ещё раз',
   LAST_COLUMN: 'На доске должна остаться хотя бы одна колонка',
   DEPARTMENT_NAME_TAKEN: 'Отдел с таким названием уже существует',
@@ -2185,6 +2190,7 @@ function TaskAcknowledgementControl({
           queryClient.invalidateQueries({
             queryKey: ['task-acknowledgements', boardId, task.id],
           }),
+          queryClient.invalidateQueries({ queryKey: ['notifications'] }),
         ]);
       } catch (caught) {
         setError(err(caught));
@@ -2567,10 +2573,14 @@ function KanbanColumn({
       ref={setNodeRef}
       className={`column${isOver ? ' drop-target' : ''}${collapsed ? ' column-collapsed' : ''}`}
       data-testid="kanban-column"
+      data-backlog={column.isBacklog ? 'true' : 'false'}
     >
       <header>
         <div className="column-title-group">
           <h2>{column.name}</h2>
+          {column.isBacklog && (
+            <span className="backlog-required">обязательная</span>
+          )}
           <span className="task-count" aria-label={`Задач: ${tasks.length}`}>
             {tasks.length}
           </span>
@@ -2648,8 +2658,16 @@ function KanbanColumn({
                   ))}
                 <Menu.Item
                   color="red"
-                  leftSection={<Archive size={15} />}
-                  disabled={hasActiveTasks || column.isCompletion}
+                  leftSection={
+                    column.isBacklog ? (
+                      <Lock size={15} />
+                    ) : (
+                      <Archive size={15} />
+                    )
+                  }
+                  disabled={
+                    hasActiveTasks || column.isCompletion || column.isBacklog
+                  }
                   onClick={() => {
                     setEditing(false);
                     setConfirmArchive(true);
@@ -2657,11 +2675,15 @@ function KanbanColumn({
                 >
                   Архивировать колонку
                 </Menu.Item>
-                {(hasActiveTasks || column.isCompletion) && (
+                {(hasActiveTasks ||
+                  column.isCompletion ||
+                  column.isBacklog) && (
                   <Menu.Label>
-                    {column.isCompletion
-                      ? 'Сначала выберите другой этап завершения'
-                      : 'Сначала переместите задачи'}
+                    {column.isBacklog
+                      ? 'Беклог нельзя убрать с доски'
+                      : column.isCompletion
+                        ? 'Сначала выберите другой этап завершения'
+                        : 'Сначала переместите задачи'}
                   </Menu.Label>
                 )}
               </Menu.Dropdown>
@@ -4121,7 +4143,7 @@ function SortableSettingsColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`settings-column-item${column.isCompletion ? ' is-completion' : ''}${isDragging ? ' is-dragging' : ''}`}
+      className={`settings-column-item${column.isCompletion ? ' is-completion' : ''}${column.isBacklog ? ' is-backlog' : ''}${isDragging ? ' is-dragging' : ''}`}
       style={{ transform: CSS.Transform.toString(transform), transition }}
     >
       <div className="settings-column-order">
@@ -4450,13 +4472,19 @@ function Settings({
                             variant="subtle"
                             color="red"
                             size="lg"
-                            disabled={hasTasks || column.isCompletion}
+                            disabled={
+                              hasTasks ||
+                              column.isCompletion ||
+                              column.isBacklog
+                            }
                             title={
-                              column.isCompletion
-                                ? 'Сначала выберите другой этап завершения'
-                                : hasTasks
-                                  ? 'Сначала переместите задачи'
-                                  : 'Архивировать колонку'
+                              column.isBacklog
+                                ? 'Беклог нельзя убрать с доски'
+                                : column.isCompletion
+                                  ? 'Сначала выберите другой этап завершения'
+                                  : hasTasks
+                                    ? 'Сначала переместите задачи'
+                                    : 'Архивировать колонку'
                             }
                             aria-label={`Архивировать колонку ${column.name}`}
                             onClick={() => setPendingColumnArchive(column.id)}
@@ -4467,10 +4495,13 @@ function Settings({
                         <Radio
                           className="completion-column-choice"
                           checked={column.isCompletion}
+                          disabled={column.isBacklog}
                           label={
-                            column.isCompletion
-                              ? 'Этап завершения · +10 баллов'
-                              : 'Считать задачу выполненной на этом этапе'
+                            column.isBacklog
+                              ? 'Обязательный беклог'
+                              : column.isCompletion
+                                ? 'Этап завершения · +10 баллов'
+                                : 'Считать задачу выполненной на этом этапе'
                           }
                           description={
                             column.isCompletion
@@ -4478,7 +4509,7 @@ function Settings({
                               : undefined
                           }
                           onChange={() => {
-                            if (column.isCompletion) return;
+                            if (column.isCompletion || column.isBacklog) return;
                             void run(() =>
                               api(
                                 `/boards/${data.board.id}/columns/completion`,
@@ -4492,12 +4523,20 @@ function Settings({
                             );
                           }}
                         />
-                        {hasTasks && !column.isCompletion && (
+                        {column.isBacklog && (
                           <Text size="xs" c="dimmed">
-                            Чтобы архивировать колонку, сначала переместите
-                            задачи
+                            Обязательная колонка. Её нельзя архивировать, а
+                            новые задачи без колонки попадают сюда.
                           </Text>
                         )}
+                        {hasTasks &&
+                          !column.isCompletion &&
+                          !column.isBacklog && (
+                            <Text size="xs" c="dimmed">
+                              Чтобы архивировать колонку, сначала переместите
+                              задачи
+                            </Text>
+                          )}
                         {pendingColumnArchive === column.id && (
                           <div
                             className="settings-column-confirm"
@@ -5752,7 +5791,24 @@ function Workspace({
           {user.email}
         </span>
         <div className="header-rewards-slot" ref={setRewardsHeader} />
-        <NotificationCenter onNavigate={openNotification} />
+        <div className="header-alerts">
+          <AwarenessCenter
+            boardId={selected?.id ?? null}
+            enabled={Boolean(
+              board.data && user.id === board.data.board.ownerId,
+            )}
+            onOpenTask={(taskId) => {
+              if (!selected) return;
+              setFocusCommentId(null);
+              setPendingNotification({
+                kind: 'card',
+                boardId: selected.id,
+                cardId: taskId,
+              });
+            }}
+          />
+          <NotificationCenter onNavigate={openNotification} />
+        </div>
         <UserMenu
           user={user}
           logout={logout}

@@ -14,6 +14,8 @@ export function defaultNotificationPreferences(): NotificationPreferences {
     'board.member_added': 'in-app',
     'comment.mentioned': 'in-app',
     'card.bulk_moved': 'in-app',
+    'card.created': 'in-app',
+    'card.assigned': 'in-app',
   };
 }
 

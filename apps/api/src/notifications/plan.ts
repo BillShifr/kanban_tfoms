@@ -95,6 +95,81 @@ export type BulkMovedCard = {
   toColumn: string;
 };
 
+export type TaskNoticeInput = {
+  actor: { id: string; name: string };
+  board: { id: string; name: string };
+  task: { id: string; title: string };
+  assigneeId: string | null;
+  /** People who can already see the board. Access alone does not notify. */
+  viewerIds: readonly string[];
+  createId: () => string;
+};
+
+function taskDraft(
+  input: TaskNoticeInput,
+  recipientId: string,
+  type: 'card.created' | 'card.assigned',
+): NotificationDraft {
+  return {
+    id: input.createId(),
+    recipientId,
+    type,
+    actorId: input.actor.id,
+    boardId: input.board.id,
+    taskId: input.task.id,
+    commentId: null,
+    payload: {
+      actorName: input.actor.name,
+      target: {
+        kind: 'card',
+        id: input.task.id,
+        title: input.task.title,
+        boardId: input.board.id,
+        boardName: input.board.name,
+      },
+      detail: { cardTitle: input.task.title },
+      actionUrl: cardActionUrl(input.board.id, input.task.id),
+    },
+  };
+}
+
+/**
+ * A new task notifies everyone who can see the board, except the author.
+ * The personal assignee gets `card.assigned` instead of the general notice.
+ * Someone outside `viewerIds` gets nothing.
+ */
+export function planTaskCreated(input: TaskNoticeInput): NotificationDraft[] {
+  const viewers = new Set(input.viewerIds);
+  const personal =
+    input.assigneeId != null &&
+    input.assigneeId !== input.actor.id &&
+    viewers.has(input.assigneeId);
+  const drafts: NotificationDraft[] = [];
+  if (personal && input.assigneeId)
+    drafts.push(taskDraft(input, input.assigneeId, 'card.assigned'));
+  const general: string[] = [];
+  for (const viewerId of input.viewerIds) {
+    if (!viewers.has(viewerId) || viewerId === input.actor.id) continue;
+    if (personal && viewerId === input.assigneeId) continue;
+    if (general.includes(viewerId)) continue;
+    general.push(viewerId);
+  }
+  for (const recipientId of general)
+    drafts.push(taskDraft(input, recipientId, 'card.created'));
+  return drafts;
+}
+
+/** Later personal assignment. Does not repeat the general «new task» notice. */
+export function planTaskAssigned(input: TaskNoticeInput): NotificationDraft[] {
+  if (
+    !input.assigneeId ||
+    input.assigneeId === input.actor.id ||
+    !input.viewerIds.includes(input.assigneeId)
+  )
+    return [];
+  return [taskDraft(input, input.assigneeId, 'card.assigned')];
+}
+
 /**
  * One stored notification per recipient, with the whole moved list inside it.
  * The actor is not notified, and access to the board alone is not enough.

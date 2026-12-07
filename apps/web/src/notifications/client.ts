@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { markNotificationSeen } from '../../../api/src/notifications/seen.ts';
 import type { Notification } from './types';
 
 export const notificationKeys = {
@@ -57,6 +58,89 @@ export function useNotificationRead() {
       apply('all');
       await notificationRequest('/notifications/read-all', { method: 'POST' });
       await queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  };
+}
+
+type BoardCache = {
+  columns?: {
+    tasks: {
+      id: string;
+      acknowledgements?: {
+        count: number;
+        acknowledgedByMe: boolean;
+        preview: unknown[];
+      };
+    }[];
+  }[];
+};
+
+export function useNotificationSeen() {
+  const queryClient = useQueryClient();
+  return {
+    markSeen: async (notificationId: string) => {
+      const current =
+        queryClient.getQueryData<Notification[]>(notificationKeys.all) ?? [];
+      const target = current.find((item) => item.id === notificationId);
+      const taskId = target?.target.kind === 'card' ? target.target.id : null;
+      const previousNotes = current;
+      const previousBoards = queryClient.getQueriesData<BoardCache>({
+        queryKey: ['board'],
+      });
+      queryClient.setQueryData<Notification[]>(
+        notificationKeys.all,
+        current.map((item) =>
+          item.id === notificationId ? markNotificationSeen(item) : item,
+        ),
+      );
+      if (taskId) {
+        queryClient.setQueriesData<BoardCache>(
+          { queryKey: ['board'] },
+          (board) => {
+            if (!board?.columns) return board;
+            return {
+              ...board,
+              columns: board.columns.map((column) => ({
+                ...column,
+                tasks: column.tasks.map((task) => {
+                  if (task.id !== taskId) return task;
+                  const summary = task.acknowledgements ?? {
+                    count: 0,
+                    acknowledgedByMe: false,
+                    preview: [],
+                  };
+                  if (summary.acknowledgedByMe) return task;
+                  return {
+                    ...task,
+                    acknowledgements: {
+                      ...summary,
+                      acknowledgedByMe: true,
+                      count: summary.count + 1,
+                    },
+                  };
+                }),
+              })),
+            };
+          },
+        );
+      }
+      try {
+        await notificationRequest(`/notifications/${notificationId}/seen`, {
+          method: 'POST',
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: notificationKeys.all }),
+          queryClient.invalidateQueries({ queryKey: ['board'] }),
+          queryClient.invalidateQueries({
+            queryKey: ['task-acknowledgements'],
+          }),
+        ]);
+      } catch (error) {
+        queryClient.setQueryData(notificationKeys.all, previousNotes);
+        for (const [key, data] of previousBoards)
+          queryClient.setQueryData(key, data);
+        throw error;
+      }
     },
   };
 }

@@ -2,6 +2,8 @@ export const notificationTypes = [
   'board.member_added',
   'comment.mentioned',
   'card.bulk_moved',
+  'card.created',
+  'card.assigned',
 ] as const;
 
 export type NotificationType = (typeof notificationTypes)[number];
@@ -62,6 +64,8 @@ export type Notification = {
   target: NotificationTarget;
   payload: NotificationPayload;
   isRead: boolean;
+  /** Same task acknowledgement as the green eye on the card. */
+  seen?: boolean;
   createdAt: string;
   actionUrl: string;
 };
